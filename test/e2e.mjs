@@ -102,6 +102,8 @@ log("room_status:", st.tasks.map((t) => `#${t.id} ${t.status} ${t.assignee || "-
 // ---- invite links: dave isn't invited by username; he joins with a link ----
 const dave = await connect("dave");
 const inv = await alice("room_invite", { uses: 1, hours: 1 });
+{ const g = JSON.parse(fs.readFileSync(path.join(tmp, "gh.json"), "utf8")).gists[inv.link.split("/").pop()];
+  assert.ok(g.files["README.md"].content.includes(`My invite link: ${inv.link}`)); assert.ok(/1 person,/.test(g.files["README.md"].content)); log("invite page has a copy-paste setup message with the link in it"); }
 assert.match(inv.link, /^https:\/\/gist\.github\.com\//); log("invite link created:", inv.link);
 const waiting = await dave("room_join", { code: inv.link, wait_seconds: 0 });
 assert.equal(waiting.waiting, true); log("dave asked to join with the link and is waiting to be let in");

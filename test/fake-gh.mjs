@@ -39,6 +39,7 @@ if ((m = p.match(/^gists\/([0-9a-f]+)(\/comments)?$/))) {
   const g = S.gists[m[1]]; if (!g) fail(404);
   if (!m[2] && method === "GET") out({ id: g.id, files: g.files, owner: U(g.owner) });
   if (!m[2] && method === "DELETE") { if (g.owner !== ME) fail(404); delete S.gists[m[1]]; out(); }
+  if (!m[2] && method === "PATCH") { if (g.owner !== ME) fail(404); for (const [k, v] of Object.entries(body.files || {})) g.files[k] = { ...g.files[k], ...v }; out({ id: g.id }); }
   if (m[2] && method === "GET") out(g.comments);
   if (m[2] && method === "POST") { const c = { id: ++S.seq, body: body.body, user: U(ME), created_at: now() }; g.comments.push(c); out(c); }
 }

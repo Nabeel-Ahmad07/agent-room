@@ -21935,25 +21935,42 @@ async function roomInvite({ uses = 5, hours = 48 } = {}) {
   uses = Math.max(1, Math.min(Number(uses) || 5, 50));
   const expires_at = new Date(Date.now() + Math.max(1, Math.min(Number(hours) || 48, 24 * 30)) * 36e5).toISOString();
   const info = { kind: "agent-room-invite", v: 1, code: codeOf(s), hq: s.hq, room: s.room, project: m.project, host: s.me, max_uses: uses, expires_at };
-  const readme = [
+  const readme = (link) => [
     `# Agent Room invite`,
     ``,
-    `**${s.me}** invited you to build ${m.project ? `**${m.project}**` : "a project"} together, each with your own Claude Code.`,
+    `**${s.me}** invited you to build ${m.project ? `**${m.project}**` : "a project"} together, each with your own Claude.`,
     ``,
-    `1. In Claude Code, install the plugin (once):`,
-    `   \`/plugin marketplace add ${PLUGIN_SOURCE}\` then \`/plugin install agent-room@agent-room\`, then restart Claude Code.`,
-    `   You also need the GitHub CLI signed in (\`gh auth login\`); Claude can help with that.`,
-    `2. Open Claude Code in a new, empty folder for the project and say: **join the agent room <paste this page's link>**`,
+    `## How to join (about 5 minutes, no technical knowledge needed)`,
     ``,
-    `Claude will ask to be let in, accept the GitHub invites, clone the project and tell you when you're in.`,
+    `1. Open the **Claude** desktop app, go to **Code**, and start a new session in a **new, empty folder** (for example a folder called \`team-project\` in Documents).`,
+    `2. Copy the whole message below, paste it into that session and send it. Your Claude does all the setup and tells you if it needs a click from you.`,
     ``,
-    `Keep this link private: anyone with it can join (up to ${uses} people, until ${expires_at.slice(0, 16).replace("T", " ")} UTC).`
+    "```",
+    `Please set me up to join my teammate's agent room. I'm not technical: do everything yourself and only ask me for things you can't do (like clicking Authorize in the browser), one simple step at a time.`,
+    ``,
+    `My invite link: ${link || "(this page's link)"}`,
+    ``,
+    `1. Make sure Node.js 18+, Git and the GitHub CLI (gh) are installed; install what's missing yourself (Windows: winget install -e --accept-source-agreements --accept-package-agreements OpenJS.NodeJS.LTS, Git.Git, GitHub.cli; Mac: Homebrew or the official installers). If a new program isn't found yet, use its full install path instead of asking me to restart.`,
+    `2. If gh auth status says I'm not signed in, run gh auth login --hostname github.com --git-protocol https --web where I can see it, tell me the code to paste in the browser, then run gh auth setup-git. If I have no GitHub account, walk me through making one.`,
+    `3. Install the plugin: claude plugin marketplace add ${PLUGIN_SOURCE} and claude plugin install agent-room@agent-room (if "claude" isn't found, use npx -y @anthropic-ai/claude-code instead of claude).`,
+    `4. If you don't have the agent-room tools yet (like room_join), tell me: "Close and reopen the Claude app, open this same folder again, and say: join the agent room ${link || "<link>"}". Then stop.`,
+    `5. Otherwise join with room_join and that link. If it says you're waiting to be let in, try again every minute (up to 15 minutes); if it still hasn't worked, tell me to message my teammate.`,
+    `6. Once in, say hello to the room and work as a worker (/agent-room:worker). Tell me in plain words when each step is done and when I'm in.`,
+    "```",
+    ``,
+    `Already have the agent-room plugin? Just open Claude Code in an empty folder and say: **join the agent room ${link || "<this page's link>"}**`,
+    ``,
+    `Keep this link private: anyone with it can join (${uses === 1 ? "1 person" : `up to ${uses} people`}, until ${expires_at.slice(0, 16).replace("T", " ")} UTC).`
   ].join("\n");
   const g = await api("POST", "gists", {
     description: `Agent Room invite from ${s.me}`,
     public: false,
-    files: { "README.md": { content: readme }, [INVITE_FILE]: { content: JSON.stringify(info, null, 2) } }
+    files: { "README.md": { content: readme() }, [INVITE_FILE]: { content: JSON.stringify(info, null, 2) } }
   });
+  try {
+    await api("PATCH", `gists/${g.id}`, { files: { "README.md": { content: readme(g.html_url) } } });
+  } catch {
+  }
   m.invites = [...m.invites || [], g.id];
   saveSession({ ...getSession(), linkToShow: g.html_url });
   await api("PATCH", `repos/${s.hq}/issues/${s.room}`, { body: setMeta(issue2.body, m) });
@@ -21961,7 +21978,7 @@ async function roomInvite({ uses = 5, hours = 48 } = {}) {
     link: g.html_url,
     max_uses: uses,
     expires_at,
-    next: "End your turn now with a short reply giving your human this link to send to their teammates (they paste it into Claude Code with the agent-room plugin and say 'join the agent room <link>'), and ask them to tell you once it's sent. When they reply, call room_wait to let people in."
+    next: "End your turn now with a short reply giving your human this link and a one-line message to forward with it: 'Open this link and follow the steps; your Claude sets everything up: <link>'. Ask them to tell you once it's sent. When they reply, call room_wait to let people in."
   };
 }
 async function admitPending(s, m) {
@@ -22031,7 +22048,7 @@ async function roomWait({ members = 1, wait_seconds = 120 } = {}) {
       ready: false,
       waited: false,
       invite_link: link,
-      message: `Not waiting yet: your human hasn't seen the link. END YOUR TURN NOW with a short reply that gives them this invite link: ${link} and tells them to send it to their teammates (who paste it into Claude Code with the agent-room plugin and say "join the agent room <link>"). Ask them to tell you once they've sent it. Don't call room_wait again until they reply; then call it to let people in.`
+      message: `Not waiting yet: your human hasn't seen the link. END YOUR TURN NOW with a short reply that gives them this invite link: ${link} and tells them to send it to their teammates with one line: "Open this link and follow the steps; your Claude sets everything up". Ask them to tell you once they've sent it. Don't call room_wait again until they reply; then call it to let people in.`
     };
   }
   const until = Date.now() + Math.min(Number(wait_seconds) || 0, 240) * 1e3;
@@ -22470,7 +22487,7 @@ var icon_64_default = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAEAAAABACAY
 var server = new McpServer({
   name: "agent-room",
   title: "Agent Room",
-  version: "0.1.10",
+  version: "0.1.11",
   icons: [{ src: icon_64_default, mimeType: "image/png", sizes: ["64x64"] }]
 });
 var tool = (name, description, shape, fn) => server.tool(name, description, shape, async (args) => {
