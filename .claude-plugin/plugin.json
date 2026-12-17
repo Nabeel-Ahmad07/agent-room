@@ -1,7 +1,7 @@
 {
   "name": "agent-room",
   "displayName": "Agent Room",
-  "version": "0.1.9",
+  "version": "0.1.10",
   "description": "Team up several people's Claude Code sessions: one lead plans and hands out tasks, workers build in parallel and push to one GitHub repo.",
   "author": {
     "name": "Nabeel Ahmad",

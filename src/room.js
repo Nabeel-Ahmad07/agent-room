@@ -299,7 +299,7 @@ export async function roomInvite({ uses = 5, hours = 48 } = {}) {
   await api("PATCH", `repos/${s.hq}/issues/${s.room}`, { body: setMeta(issue.body, m) });
   return {
     link: g.html_url, max_uses: uses, expires_at,
-    next: "FIRST write the link to your human in a message (they need it now, to send to their teammates): they paste it into their Claude Code (with the agent-room plugin) and say 'join the agent room <link>'. Only after that message, call room_wait to let them in and see when everyone has joined.",
+    next: "End your turn now with a short reply giving your human this link to send to their teammates (they paste it into Claude Code with the agent-room plugin and say 'join the agent room <link>'), and ask them to tell you once it's sent. When they reply, call room_wait to let people in.",
   };
 }
 
@@ -369,7 +369,7 @@ export async function roomWait({ members = 1, wait_seconds = 120 } = {}) {
     const link = s.linkToShow;
     saveSession({ ...s, linkToShow: undefined });
     return { ready: false, waited: false, invite_link: link,
-      message: `Not waiting yet. First, in a normal message, give your human this invite link to send to their teammates: ${link} (they paste it into Claude Code with the agent-room plugin and say "join the agent room <link>"). Then call room_wait again.` };
+      message: `Not waiting yet: your human hasn't seen the link. END YOUR TURN NOW with a short reply that gives them this invite link: ${link} and tells them to send it to their teammates (who paste it into Claude Code with the agent-room plugin and say "join the agent room <link>"). Ask them to tell you once they've sent it. Don't call room_wait again until they reply; then call it to let people in.` };
   }
   const until = Date.now() + Math.min(Number(wait_seconds) || 0, 240) * 1000;
   const admitted = [];

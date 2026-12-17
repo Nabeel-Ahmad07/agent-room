@@ -21961,7 +21961,7 @@ async function roomInvite({ uses = 5, hours = 48 } = {}) {
     link: g.html_url,
     max_uses: uses,
     expires_at,
-    next: "FIRST write the link to your human in a message (they need it now, to send to their teammates): they paste it into their Claude Code (with the agent-room plugin) and say 'join the agent room <link>'. Only after that message, call room_wait to let them in and see when everyone has joined."
+    next: "End your turn now with a short reply giving your human this link to send to their teammates (they paste it into Claude Code with the agent-room plugin and say 'join the agent room <link>'), and ask them to tell you once it's sent. When they reply, call room_wait to let people in."
   };
 }
 async function admitPending(s, m) {
@@ -22031,7 +22031,7 @@ async function roomWait({ members = 1, wait_seconds = 120 } = {}) {
       ready: false,
       waited: false,
       invite_link: link,
-      message: `Not waiting yet. First, in a normal message, give your human this invite link to send to their teammates: ${link} (they paste it into Claude Code with the agent-room plugin and say "join the agent room <link>"). Then call room_wait again.`
+      message: `Not waiting yet: your human hasn't seen the link. END YOUR TURN NOW with a short reply that gives them this invite link: ${link} and tells them to send it to their teammates (who paste it into Claude Code with the agent-room plugin and say "join the agent room <link>"). Ask them to tell you once they've sent it. Don't call room_wait again until they reply; then call it to let people in.`
     };
   }
   const until = Date.now() + Math.min(Number(wait_seconds) || 0, 240) * 1e3;
@@ -22470,7 +22470,7 @@ var icon_64_default = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAEAAAABACAY
 var server = new McpServer({
   name: "agent-room",
   title: "Agent Room",
-  version: "0.1.9",
+  version: "0.1.10",
   icons: [{ src: icon_64_default, mimeType: "image/png", sizes: ["64x64"] }]
 });
 var tool = (name, description, shape, fn) => server.tool(name, description, shape, async (args) => {
