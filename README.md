@@ -77,7 +77,7 @@ Parts of the plugin:
 - `src/mcp.js`: the MCP tools Claude uses.
 - `src/hook.js`: checks the room at most every 20s and adds news to Claude's context.
 - `skills/`: the `lead`, `worker` and `room` playbooks.
-- `assets/make-icon.cjs`: draws the logo (`node assets/make-icon.cjs .claude-plugin/icon.png 512` and `assets/icon-64.png 64`, the one bundled into the MCP server).
+- `assets/logo.svg`: the logo design; `assets/make-icon.cjs` turns it into PNGs (`node assets/make-icon.cjs .claude-plugin/icon.png 512` and `assets/icon-64.png 64`, the one bundled into the MCP server).
 
 ## Develop
 
