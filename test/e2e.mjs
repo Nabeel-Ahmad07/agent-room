@@ -32,17 +32,27 @@ const [alice, bob, carol] = await Promise.all(["alice", "bob", "carol"].map(conn
 await alice("room_status").catch((e) => assert.match(e.message, /isn't in a room/));
 const log = (...a) => console.log("✓", ...a);
 
-const room = await alice("room_create", { project: "https://github.com/alice/hack", name: "hackathon", invite: ["bob", "carol"] });
+const room = await alice("room_create", { name: "hackathon", invite: ["bob", "carol"] });
+assert.equal(room.project, null);
 assert.equal(room.code, "alice#1"); log("room created", room.code, JSON.stringify(room.invites));
 
 const jb = await bob("room_join", { code: room.code });
 const jc = await carol("room_join", { code: room.code });
-assert.equal(jb.lead, "alice"); assert.deepEqual(jc.accepted_invites, ["alice/agent-room-hq", "alice/hack"]);
-log("bob & carol joined, invites auto-accepted");
+assert.equal(jb.lead, "alice"); assert.deepEqual(jc.accepted_invites, ["alice/agent-room-hq"]); assert.equal(jb.project, null);
+log("bob & carol joined before any project repo exists");
+const early = await bob("task_next", { wait_seconds: 0 });
+assert.equal(early.task, null); assert.match(early.message, /hasn't been given the task/); log("worker waits: no project yet");
 
 await assert.rejects(bob("task_create", { title: "x", description: "y" }), /Only the lead/); log("workers can't create tasks");
 
 await alice("plan_save", { plan: "Build a todo app. Next.js + SQLite." });
+await assert.rejects(alice("task_create", { title: "x", description: "y" }), /project_set/); log("tasks need a project repo first");
+await assert.rejects(bob("project_set", { name: "x" }), /Only the lead/);
+const ps = await alice("project_set", { name: "todo-app" });
+assert.equal(ps.project, "alice/todo-app"); assert.equal(ps.created, true);
+assert.ok(ps.invited.bob && ps.invited.carol); log("lead created the project repo alice/todo-app and invited everyone");
+const bobNews = await bob("inbox");
+assert.ok(bobNews.events.some((e) => e.kind === "project" && /accepted automatically/.test(e.text))); log("bob's Claude saw the new repo and accepted the invite");
 const t1 = await alice("task_create", { title: "API: todos CRUD", description: "REST endpoints", files: ["src/api/**"] });
 const t2 = await alice("task_create", { title: "UI: todo list page", description: "List + add form", files: ["src/app/**"] });
 const t3 = await alice("task_create", { title: "Auth wiring", description: "core", assignee: "alice" });
@@ -97,7 +107,7 @@ assert.equal(waiting.waiting, true); log("dave asked to join with the link and i
 const hookA = execFileSync("node", [path.join(root, "dist/hook.js")], { env: envFor("alice"), input: JSON.stringify({ hook_event_name: "PostToolUse", tool_name: "Bash" }) }).toString();
 assert.match(JSON.parse(hookA).hookSpecificOutput.additionalContext, /dave used your invite link/); log("alice's hook let dave in automatically");
 const dj = await dave("room_join", { code: inv.link, wait_seconds: 30 });
-assert.equal(dj.joined, true); assert.ok(dj.accepted_invites.includes("alice/hack")); log("dave accepted the invites and joined the room");
+assert.equal(dj.joined, true); assert.ok(dj.accepted_invites.includes("alice/todo-app")); log("dave accepted the invites and joined the room");
 const w = await alice("room_wait", { members: 3, wait_seconds: 0 });
 assert.equal(w.ready, true); assert.ok(w.joined.includes("dave")); log("room_wait: everyone joined →", w.joined.join(", "));
 const erin = await connect("erin");

@@ -8,14 +8,15 @@ description: Become the lead of an agent room - plan the project, split it into 
 You coordinate a team of other Claude Code sessions (workers) running on teammates' computers. You plan, hand out work, build your own share, answer questions and merge. The human talking to you is the only human giving directions.
 
 ## 0. Setup
-1. Call `room_status`. If this folder isn't in a room, ask the user for the project repo and how many teammates will join, then create it exactly as in the room skill: `room_create`, then `room_invite` (give the user the invite link to send), then `room_wait` until everyone has joined, reporting each join. You can plan with the human while waiting, but don't create tasks for workers until they've joined (unless the user says start anyway).
+1. Call `room_status`. If this folder isn't in a room, ask how many teammates will join, then: `room_create` (no project repo yet), `room_invite` (give the user the invite link to send), and `room_wait` until everyone has joined, telling the user as each one joins. Connect everyone first; then ask the user what to build.
 2. If someone else is lead, call `claim_lead`.
-3. Make sure the project repo is cloned here and `main` is up to date (`git pull`). If the repo is empty, that's fine.
+3. If the room already has a project repo, make sure it's cloned here and `main` is up to date (`git pull`).
 
 ## 1. Plan (with the human)
 - Turn the user's idea into a concrete plan: goal, stack, architecture, folder structure, shared conventions (naming, API shapes, env vars), and the task breakdown.
 - Show the plan briefly and ask only if something truly important is unclear; otherwise go.
 - Save it with `plan_save` so workers can read it.
+- **Set up the project repo** with `project_set`: usually `name` = a short repo name for the project (private unless the user says public), or `repo` if the user already has one. This invites every teammate; their Claudes accept automatically. Then clone it here (`gh repo clone <owner/name> .` if this folder is empty, otherwise into a subfolder and work there).
 
 ## 2. Lay the foundation yourself FIRST
 Before creating tasks, build and push the skeleton everyone depends on: project setup, folder structure, shared types/interfaces, API contracts, stub files, README with run instructions. Commit with plain messages and push to `main`. This prevents workers from inventing conflicting foundations.

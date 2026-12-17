@@ -144,13 +144,23 @@ async function admitPending(s, m) {
         await gistComment(gid, { kind: "refused", request: c.id, user }, `Sorry @${user}, ${why}. Ask ${info.host} for a new link.`);
         continue;
       }
-      const res = { user, hq: await invite(s.hq, user), project: await invite(info.project, user) };
+      const res = { user, hq: await invite(s.hq, user), ...m.project ? { project: await invite(m.project, user) } : {} };
       await gistComment(gid, { kind: "admitted", request: c.id, user }, `Welcome @${user}! You've been invited; your Claude will accept and join.`);
       used++;
       admitted.push(res);
     }
   }
   return admitted;
+}
+async function acceptProjectInvite(project) {
+  if (!project) return false;
+  const invs = await apiOrNull("GET", "user/repository_invitations?per_page=100") || [];
+  let ok = false;
+  for (const i of invs) if (i.repository?.full_name?.toLowerCase() === project.toLowerCase()) {
+    await api("PATCH", `user/repository_invitations/${i.id}`);
+    ok = true;
+  }
+  return ok;
 }
 async function roomInfo(s) {
   const issue = await api("GET", `repos/${s.hq}/issues/${s.room}`);
@@ -180,9 +190,15 @@ async function inbox({ peek = false } = {}) {
     const m = meta(c.body);
     if (!m || m.room !== s.room) continue;
     if (m.sid ? m.sid === s.sid : c.user.login === s.me) continue;
-    const text = c.body.replace(TAG, "").trim();
+    let text = c.body.replace(TAG, "").trim();
     const forMe = !m.to || m.to === "all" || m.to === s.me;
-    const show = ["question", "submitted", "joined"].includes(m.kind) && lead || m.kind === "task_created" && !lead && (!m.assignee || m.assignee === s.me) || ["answer", "changes", "approved"].includes(m.kind) && m.to === s.me || m.kind === "message" && forMe || m.kind === "lead" || m.kind === "plan";
+    const show = ["question", "submitted", "joined"].includes(m.kind) && lead || m.kind === "task_created" && !lead && (!m.assignee || m.assignee === s.me) || ["answer", "changes", "approved"].includes(m.kind) && m.to === s.me || m.kind === "message" && forMe || m.kind === "lead" || m.kind === "plan" || m.kind === "project";
+    if (m.kind === "project" && !lead) {
+      try {
+        if (await acceptProjectInvite(m.project)) text += " (invite accepted automatically)";
+      } catch {
+      }
+    }
     if (show) events.push({ kind: m.kind, from: c.user.login, text, ...m.kind === "question" ? { question_id: c.id } : {}, ...m.task ? { task: m.task } : {} });
   }
   if (!peek) saveSession({ ...getSession(), lastSeen: latest, seenAtLast: atLatest });

@@ -21721,15 +21721,15 @@ function parseCode(code) {
   return { hq: `${m[1]}/${m[2] || HQ_NAME}`, room: Number(m[3]) };
 }
 var codeOf = (s) => s.hq.endsWith(`/${HQ_NAME}`) ? `${s.hq.split("/")[0]}#${s.room}` : `${s.hq}#${s.room}`;
-async function roomCreate({ project, name, invite: users = [] }) {
+async function roomCreate({ project, name, invite: users = [] } = {}) {
   const me = await whoami();
-  const projectRepo = parseRepo(project);
+  const projectRepo = project ? parseRepo(project) : null;
   const hq = await ensureHq(me);
   const issue2 = await api("POST", `repos/${hq}/issues`, {
-    title: `Room: ${name || projectRepo}`,
+    title: `Room: ${name || projectRepo || "new project"}`,
     body: tag(
       { kind: "room", project: projectRepo, lead: me, created_by: me },
-      `Agent room for **${projectRepo}**. Managed by agent-room; tasks are issues labelled with this room.`
+      `Agent room${projectRepo ? ` for **${projectRepo}**` : ""}. Managed by agent-room; tasks are issues labelled with this room.`
     ),
     labels: ["room"]
   });
@@ -21740,9 +21740,15 @@ async function roomCreate({ project, name, invite: users = [] }) {
   saveSession({ ...s, lastSeen: jc.created_at, seenAtLast: [jc.id] });
   const invites = {};
   for (const u of users.map((x) => x.replace(/^@/, "")).filter(Boolean)) {
-    invites[u] = { hq: await invite(hq, u), project: await invite(projectRepo, u) };
+    invites[u] = { hq: await invite(hq, u), ...projectRepo ? { project: await invite(projectRepo, u) } : {} };
   }
-  return { code: codeOf(s), project: projectRepo, lead: me, invites };
+  return {
+    code: codeOf(s),
+    project: projectRepo,
+    lead: me,
+    invites,
+    next: "Make an invite link with room_invite, then room_wait until everyone has joined. The lead sets up the project repo with project_set once it has the task."
+  };
 }
 async function roomJoin({ code, wait_seconds = 180 }) {
   const gid = parseInvite(code);
@@ -21765,12 +21771,19 @@ async function joinByCode(code) {
   if (!issue2) throw new Error(`Can't see room ${code}. Ask the room creator to invite your GitHub username (${me}).`);
   const m = meta(issue2.body);
   if (!m || m.kind !== "room") throw new Error(`${code} is not an agent room.`);
-  await acceptFor(m.project);
+  if (m.project) await acceptFor(m.project);
   const s = { hq, room, me, project: m.project, sid: crypto.randomUUID().slice(0, 8) };
   saveSession(s);
   const jc = await comment(s, room, { kind: "joined", user: me }, `${me} joined the room.`);
   saveSession({ ...s, lastSeen: jc.created_at, seenAtLast: [jc.id] });
-  return { code: codeOf(s), project: m.project, lead: m.lead, you: me, accepted_invites: accepted };
+  return {
+    code: codeOf(s),
+    project: m.project || null,
+    lead: m.lead,
+    you: me,
+    accepted_invites: accepted,
+    ...m.project ? {} : { note: "No project repo yet: the lead creates it once it has the task. Call task_next to wait for work." }
+  };
 }
 var INVITE_FILE = "agent-room-invite.json";
 var PLUGIN_SOURCE = "Nabeel-Ahmad07/agent-room";
@@ -21802,7 +21815,7 @@ async function roomInvite({ uses = 5, hours = 48 } = {}) {
   const readme = [
     `# Agent Room invite`,
     ``,
-    `**${s.me}** invited you to build **${m.project}** together, each with your own Claude Code.`,
+    `**${s.me}** invited you to build ${m.project ? `**${m.project}**` : "a project"} together, each with your own Claude Code.`,
     ``,
     `1. In Claude Code, install the plugin (once):`,
     `   \`/plugin marketplace add ${PLUGIN_SOURCE}\` then \`/plugin install agent-room@agent-room\`, then restart Claude Code.`,
@@ -21814,7 +21827,7 @@ async function roomInvite({ uses = 5, hours = 48 } = {}) {
     `Keep this link private: anyone with it can join (up to ${uses} people, until ${expires_at.slice(0, 16).replace("T", " ")} UTC).`
   ].join("\n");
   const g = await api("POST", "gists", {
-    description: `Agent Room invite: ${m.project}`,
+    description: `Agent Room invite from ${s.me}`,
     public: false,
     files: { "README.md": { content: readme }, [INVITE_FILE]: { content: JSON.stringify(info, null, 2) } }
   });
@@ -21846,7 +21859,7 @@ async function admitPending(s, m) {
         await gistComment(gid, { kind: "refused", request: c.id, user }, `Sorry @${user}, ${why}. Ask ${info.host} for a new link.`);
         continue;
       }
-      const res = { user, hq: await invite(s.hq, user), project: await invite(info.project, user) };
+      const res = { user, hq: await invite(s.hq, user), ...m.project ? { project: await invite(m.project, user) } : {} };
       await gistComment(gid, { kind: "admitted", request: c.id, user }, `Welcome @${user}! You've been invited; your Claude will accept and join.`);
       used++;
       admitted.push(res);
@@ -21935,6 +21948,55 @@ async function roomInviteClose() {
   await api("PATCH", `repos/${s.hq}/issues/${s.room}`, { body: setMeta(issue2.body, m) });
   return { closed: closed.length, message: closed.length ? "Invite links closed; they no longer work. People already in the room stay." : "There were no open invite links." };
 }
+async function memberLogins(s) {
+  const joins = (await allComments(s, s.room)).filter((c) => meta(c.body)?.kind === "joined");
+  return [...new Set(joins.map((c) => c.user.login))];
+}
+async function projectSet({ repo, name, private: priv = true, description = "" } = {}) {
+  const s = need();
+  await requireLead(s);
+  if (!repo && !name) throw new Error("Give either name (to create a new repo on your account) or repo (owner/name of an existing one).");
+  let full;
+  let created = false;
+  if (name) {
+    const clean = String(name).trim().replace(/[^\w.-]+/g, "-");
+    full = `${s.me}/${clean}`;
+    if (!await apiOrNull("GET", `repos/${full}`)) {
+      try {
+        await api("POST", "user/repos", { name: clean, private: !!priv, auto_init: true, description });
+        created = true;
+      } catch (e) {
+        throw new Error(`Couldn't create the repo ${full}: ${e.message}`);
+      }
+    }
+  } else {
+    full = parseRepo(repo);
+    if (!await apiOrNull("GET", `repos/${full}`)) throw new Error(`Repo ${full} doesn't exist or you can't see it. Use name to create a new one.`);
+  }
+  const { issue: issue2, meta: m } = await roomInfo(s);
+  m.project = full;
+  await api("PATCH", `repos/${s.hq}/issues/${s.room}`, { body: setMeta(issue2.body, m) });
+  const invites = {};
+  for (const u of await memberLogins(s)) if (u.toLowerCase() !== s.me.toLowerCase()) invites[u] = await invite(full, u);
+  await comment(s, s.room, { kind: "project", project: full }, `The project repo is **${full}**. Clone it to start: gh repo clone ${full}`);
+  return {
+    project: full,
+    created,
+    private: created ? !!priv : void 0,
+    invited: invites,
+    next: "Clone it here, push the project skeleton to main, save the plan, then create tasks. Teammates' Claudes accept the invite automatically."
+  };
+}
+async function acceptProjectInvite(project) {
+  if (!project) return false;
+  const invs = await apiOrNull("GET", "user/repository_invitations?per_page=100") || [];
+  let ok = false;
+  for (const i of invs) if (i.repository?.full_name?.toLowerCase() === project.toLowerCase()) {
+    await api("PATCH", `user/repository_invitations/${i.id}`);
+    ok = true;
+  }
+  return ok;
+}
 function roomLeave() {
   const s = getSession();
   saveSession(null);
@@ -21998,7 +22060,8 @@ async function requireLead(s) {
 }
 async function taskCreate({ title, description, files = [], acceptance = "", depends_on = [], assignee }) {
   const s = need();
-  await requireLead(s);
+  const lm = await requireLead(s);
+  if (!lm.project) throw new Error("Set up the project repo first with project_set (create one named for the task, or pick an existing repo).");
   const body = [
     description,
     files.length ? `
@@ -22072,13 +22135,20 @@ async function tryClaim(s) {
 async function taskNext({ wait_seconds = 60 }) {
   const s = need();
   const until = Date.now() + Math.min(wait_seconds, 240) * 1e3;
+  let accepted = false;
   for (; ; ) {
-    const t = await tryClaim(s);
-    if (t) {
-      const { meta: m } = await roomInfo(s);
-      return { task: t, project: m.project, branch: t.branch };
+    const { meta: m } = await roomInfo(s);
+    if (m.project && !accepted) {
+      await acceptProjectInvite(m.project);
+      accepted = true;
     }
-    if (Date.now() >= until) return { task: null, message: "No task ready yet. Check inbox, then call task_next again." };
+    const t = await tryClaim(s);
+    if (t) return { task: t, project: m.project, branch: t.branch };
+    if (Date.now() >= until) return {
+      task: null,
+      project: m.project || null,
+      message: m.project ? "No task ready yet. Check inbox, then call task_next again." : "The lead hasn't been given the task yet (no project repo). Keep waiting: call task_next again."
+    };
     await new Promise((r) => setTimeout(r, 1e4));
   }
 }
@@ -22089,8 +22159,9 @@ async function taskUpdate({ task, note }) {
 }
 async function taskSubmit({ task, branch, summary }) {
   const s = need();
-  if (!await apiOrNull("GET", `repos/${s.project}/branches/${encodeURIComponent(branch)}`)) {
-    throw new Error(`Branch "${branch}" isn't on GitHub (${s.project}) yet. Push it first: git push -u origin ${branch}`);
+  const project = (await roomInfo(s)).meta.project;
+  if (!await apiOrNull("GET", `repos/${project}/branches/${encodeURIComponent(branch)}`)) {
+    throw new Error(`Branch "${branch}" isn't on GitHub (${project}) yet. Push it first: git push -u origin ${branch}`);
   }
   await setStatus(s, task, "review");
   await comment(s, task, { kind: "submitted", task, branch }, `**Ready for review** on branch \`${branch}\`
@@ -22166,9 +22237,15 @@ async function inbox({ peek = false } = {}) {
     const m = meta(c.body);
     if (!m || m.room !== s.room) continue;
     if (m.sid ? m.sid === s.sid : c.user.login === s.me) continue;
-    const text = c.body.replace(TAG, "").trim();
+    let text = c.body.replace(TAG, "").trim();
     const forMe = !m.to || m.to === "all" || m.to === s.me;
-    const show = ["question", "submitted", "joined"].includes(m.kind) && lead || m.kind === "task_created" && !lead && (!m.assignee || m.assignee === s.me) || ["answer", "changes", "approved"].includes(m.kind) && m.to === s.me || m.kind === "message" && forMe || m.kind === "lead" || m.kind === "plan";
+    const show = ["question", "submitted", "joined"].includes(m.kind) && lead || m.kind === "task_created" && !lead && (!m.assignee || m.assignee === s.me) || ["answer", "changes", "approved"].includes(m.kind) && m.to === s.me || m.kind === "message" && forMe || m.kind === "lead" || m.kind === "plan" || m.kind === "project";
+    if (m.kind === "project" && !lead) {
+      try {
+        if (await acceptProjectInvite(m.project)) text += " (invite accepted automatically)";
+      } catch {
+      }
+    }
     if (show) events.push({ kind: m.kind, from: c.user.login, text, ...m.kind === "question" ? { question_id: c.id } : {}, ...m.task ? { task: m.task } : {} });
   }
   if (!peek) saveSession({ ...getSession(), lastSeen: latest, seenAtLast: atLatest });
@@ -22176,7 +22253,7 @@ async function inbox({ peek = false } = {}) {
 }
 
 // src/mcp.js
-var server = new McpServer({ name: "agent-room", version: "0.1.2" });
+var server = new McpServer({ name: "agent-room", version: "0.1.3" });
 var tool = (name, description, shape, fn) => server.tool(name, description, shape, async (args) => {
   try {
     const out = await fn(args || {});
@@ -22187,9 +22264,9 @@ var tool = (name, description, shape, fn) => server.tool(name, description, shap
 });
 tool(
   "room_create",
-  "Create a new agent room for a GitHub project repo. The creator becomes the lead. Optionally invite teammates by GitHub username. Returns a room code to share.",
+  "Create a new agent room. The creator becomes the lead. Usually no project repo yet: first get everyone connected (room_invite + room_wait), then the lead sets up the repo with project_set once it has the task. Optionally invite teammates by GitHub username.",
   {
-    project: external_exports.string().describe("Project repo, e.g. owner/name or a github.com URL"),
+    project: external_exports.string().optional().describe("Only if the project repo already exists: owner/name or a github.com URL"),
     name: external_exports.string().optional().describe("Short room name, e.g. 'hackathon-dec'"),
     invite: external_exports.array(external_exports.string()).optional().describe("Teammates' GitHub usernames")
   },
@@ -22225,6 +22302,17 @@ tool(
 tool("room_invite_close", "ROOM CREATOR ONLY. Close all invite links for this room so nobody else can join with them.", {}, roomInviteClose);
 tool("room_status", "Show the room: lead, members, plan and every task with its status and owner.", {}, roomStatus);
 tool("room_leave", "Disconnect this project folder from its room (nothing is deleted).", {}, async () => roomLeave());
+tool(
+  "project_set",
+  "LEAD ONLY. Set up the project repo once you know the task: create a new repo on your account (name) or use an existing one (repo). Invites everyone in the room to it; their Claudes accept automatically. Do this before task_create.",
+  {
+    name: external_exports.string().optional().describe("Name for a NEW repo on your account, e.g. 'todo-app'"),
+    repo: external_exports.string().optional().describe("An EXISTING repo instead: owner/name or URL"),
+    private: external_exports.boolean().optional().describe("New repo private? Default true"),
+    description: external_exports.string().optional()
+  },
+  projectSet
+);
 tool("claim_lead", "Make yourself the lead of this room.", {}, claimLead);
 tool(
   "plan_save",

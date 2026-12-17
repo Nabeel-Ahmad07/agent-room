@@ -3,7 +3,7 @@ import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js"
 import { z } from "zod";
 import * as R from "./room.js";
 
-const server = new McpServer({ name: "agent-room", version: "0.1.2" });
+const server = new McpServer({ name: "agent-room", version: "0.1.3" });
 
 const tool = (name, description, shape, fn) =>
   server.tool(name, description, shape, async (args) => {
@@ -16,8 +16,8 @@ const tool = (name, description, shape, fn) =>
   });
 
 tool("room_create",
-  "Create a new agent room for a GitHub project repo. The creator becomes the lead. Optionally invite teammates by GitHub username. Returns a room code to share.",
-  { project: z.string().describe("Project repo, e.g. owner/name or a github.com URL"),
+  "Create a new agent room. The creator becomes the lead. Usually no project repo yet: first get everyone connected (room_invite + room_wait), then the lead sets up the repo with project_set once it has the task. Optionally invite teammates by GitHub username.",
+  { project: z.string().optional().describe("Only if the project repo already exists: owner/name or a github.com URL"),
     name: z.string().optional().describe("Short room name, e.g. 'hackathon-dec'"),
     invite: z.array(z.string()).optional().describe("Teammates' GitHub usernames") },
   R.roomCreate);
@@ -42,6 +42,13 @@ tool("room_invite_close", "ROOM CREATOR ONLY. Close all invite links for this ro
 tool("room_status", "Show the room: lead, members, plan and every task with its status and owner.", {}, R.roomStatus);
 
 tool("room_leave", "Disconnect this project folder from its room (nothing is deleted).", {}, async () => R.roomLeave());
+
+tool("project_set",
+  "LEAD ONLY. Set up the project repo once you know the task: create a new repo on your account (name) or use an existing one (repo). Invites everyone in the room to it; their Claudes accept automatically. Do this before task_create.",
+  { name: z.string().optional().describe("Name for a NEW repo on your account, e.g. 'todo-app'"),
+    repo: z.string().optional().describe("An EXISTING repo instead: owner/name or URL"),
+    private: z.boolean().optional().describe("New repo private? Default true"),
+    description: z.string().optional() }, R.projectSet);
 
 tool("claim_lead", "Make yourself the lead of this room.", {}, R.claimLead);
 

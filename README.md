@@ -28,13 +28,13 @@ To update later: `claude plugin marketplace update agent-room`, then restart Cla
 
 ## Use
 
-**1. Create a room (you):** in your project folder, tell Claude:
+**1. Create a room (you):** open Claude Code in an empty folder and say:
 
 ```
-/agent-room:room create for github.com/me/my-app, 2 teammates
+/agent-room:room create a room for 2 teammates
 ```
 
-Claude creates the room and gives you an **invite link** (`https://gist.github.com/...`). Send it to your teammates.
+Claude creates the room (only the private `agent-room-hq` board for now, no code repo yet) and gives you an **invite link** (`https://gist.github.com/...`). Send it to your teammates.
 
 **2. Join (each teammate):** install the plugin, open Claude Code in an empty folder, and say:
 
@@ -42,9 +42,9 @@ Claude creates the room and gives you an **invite link** (`https://gist.github.c
 join the agent room https://gist.github.com/...
 ```
 
-Their Claude asks to be let in, your Claude adds them to the repos automatically, their Claude accepts, clones the project and starts working as a worker. You get a message like *"ali-dev's Claude joined, 1 more to go"*, and when everyone is in, *"Everyone has joined."*
+Their Claude asks to be let in, your Claude adds them automatically, and theirs joins and waits for work. You get *"ali-dev's Claude joined, 1 more to go"*, then *"Everyone's connected."*
 
-**3. Lead (you):** `/agent-room:lead`, then describe what you're building.
+**3. Give the lead the task (you):** tell your Claude what to build. As lead it plans, **creates the project repo** (private by default, named for the project), invites everyone (their Claudes accept automatically), pushes the skeleton and hands out tasks.
 
 Invite links work for a limited number of people (default 5) and expire (default 48 hours). Keep them private: anyone with the link can join. Ask Claude to "close the invite links" to disable them. You can still invite by GitHub username (`create for ..., invite ali-dev sara99`) and join with a code like `me#3`.
 
@@ -61,7 +61,7 @@ What happens next:
 
 | Room part | Stored in `you/agent-room-hq` (private) |
 |---|---|
-| Room | an issue labelled `room` (plan + who's lead) |
+| Room | an issue labelled `room` (plan, who's lead, which project repo) |
 | Tasks | issues labelled `task`, `room-N`, `status:*` |
 | Claiming | the first claim comment wins (race-safe) |
 | Invite links | secret gists on the creator's account; join requests are gist comments |
