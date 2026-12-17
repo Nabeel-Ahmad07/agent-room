@@ -1,0 +1,164 @@
+import { createRequire as __cr } from 'module'; const require = __cr(import.meta.url);
+
+// src/hook.js
+import crypto from "node:crypto";
+import fs2 from "node:fs";
+import os2 from "node:os";
+import path2 from "node:path";
+
+// src/room.js
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+
+// src/gh.js
+import { execFile } from "node:child_process";
+var GH = process.env.AGENT_ROOM_GH || "gh";
+function run(args, input) {
+  return new Promise((resolve, reject) => {
+    const [cmd, argv] = /\.m?js$/i.test(GH) ? [process.execPath, [GH, ...args]] : [GH, args];
+    const p = execFile(cmd, argv, { maxBuffer: 32 * 1024 * 1024, windowsHide: true }, (err, stdout, stderr) => {
+      if (err) {
+        const msg = (stderr || err.message || "").trim();
+        if (err.code === "ENOENT") {
+          return reject(new Error("GitHub CLI (gh) is not installed. Install it from https://cli.github.com, run `gh auth login`, then try again."));
+        }
+        const status = Number((msg.match(/HTTP (\d{3})/) || [])[1]) || void 0;
+        if (status === 401 || /not logged|auth login|bad credentials|requires authentication/i.test(msg)) {
+          return reject(new Error("GitHub CLI is not signed in (or the login expired). Run `gh auth login` (opens the browser), then try again."));
+        }
+        let friendly = msg || "gh failed";
+        if (status === 404) friendly = `GitHub says "not found": the repo, issue or user doesn't exist, or your GitHub account can't see it (it may need an invite). Details: ${msg}`;
+        else if (status === 403 && /rate limit/i.test(msg)) friendly = `GitHub's rate limit was hit. Wait a few minutes and try again. Details: ${msg}`;
+        else if (status === 403) friendly = `GitHub refused this: your account doesn't have permission (you may need write access, or to accept an invite). Details: ${msg}`;
+        else if (/could not resolve|timeout|ECONNRESET|network/i.test(msg)) friendly = `Couldn't reach GitHub. Check the internet connection and try again. Details: ${msg}`;
+        const e = new Error(friendly);
+        e.status = status;
+        return reject(e);
+      }
+      resolve(stdout);
+    });
+    if (input !== void 0) {
+      p.stdin.write(input);
+    }
+    p.stdin.end();
+  });
+}
+async function api(method, path3, body) {
+  const args = ["api", "-X", method, "-H", "Accept: application/vnd.github+json", path3];
+  if (body !== void 0) args.push("--input", "-");
+  const out = await run(args, body !== void 0 ? JSON.stringify(body) : void 0);
+  return out.trim() ? JSON.parse(out) : null;
+}
+
+// src/room.js
+var HOME = process.env.AGENT_ROOM_HOME || path.join(os.homedir(), ".agent-room");
+var SESS_FILE = path.join(HOME, "sessions.json");
+var projectDir = () => {
+  const p = path.resolve(process.env.CLAUDE_PROJECT_DIR || process.cwd());
+  return process.platform === "win32" ? p.toLowerCase() : p;
+};
+function readAll() {
+  try {
+    return JSON.parse(fs.readFileSync(SESS_FILE, "utf8"));
+  } catch {
+    return {};
+  }
+}
+function getSession() {
+  return readAll()[projectDir()] || null;
+}
+function saveSession(s) {
+  const all = readAll();
+  if (s) all[projectDir()] = s;
+  else delete all[projectDir()];
+  fs.mkdirSync(HOME, { recursive: true });
+  fs.writeFileSync(SESS_FILE, JSON.stringify(all, null, 2));
+}
+function need() {
+  const s = getSession();
+  if (!s) throw new Error("This folder isn't in a room yet. Create one (room_create) or join one with a code (room_join).");
+  return s;
+}
+var TAG = /<!-- agent-room (\{.*?\}) -->/s;
+var meta = (text) => {
+  const m = TAG.exec(text || "");
+  try {
+    return m ? JSON.parse(m[1]) : null;
+  } catch {
+    return null;
+  }
+};
+async function roomInfo(s) {
+  const issue = await api("GET", `repos/${s.hq}/issues/${s.room}`);
+  return { issue, meta: meta(issue.body) || {} };
+}
+async function inbox({ peek = false } = {}) {
+  const s = need();
+  const since = s.lastSeen || (/* @__PURE__ */ new Date(0)).toISOString();
+  const seenAtLast = new Set(s.seenAtLast || []);
+  let comments = [];
+  for (let page = 1; page <= 10; page++) {
+    const b = await api("GET", `repos/${s.hq}/issues/comments?since=${encodeURIComponent(since)}&sort=created&direction=asc&per_page=100&page=${page}`);
+    comments = comments.concat(b);
+    if (b.length < 100) break;
+  }
+  const { meta: rm } = await roomInfo(s);
+  const lead = rm.lead === s.me;
+  const events = [];
+  let latest = since, atLatest = [...seenAtLast];
+  for (const c of comments) {
+    if (c.created_at < since || c.created_at === since && seenAtLast.has(c.id)) continue;
+    if (c.created_at > latest) {
+      latest = c.created_at;
+      atLatest = [];
+    }
+    if (c.created_at === latest) atLatest.push(c.id);
+    const m = meta(c.body);
+    if (!m || m.room !== s.room || c.user.login === s.me) continue;
+    const text = c.body.replace(TAG, "").trim();
+    const forMe = !m.to || m.to === "all" || m.to === s.me;
+    const show = ["question", "submitted", "joined"].includes(m.kind) && lead || m.kind === "task_created" && !lead && (!m.assignee || m.assignee === s.me) || ["answer", "changes", "approved"].includes(m.kind) && m.to === s.me || m.kind === "message" && forMe || m.kind === "lead" || m.kind === "plan";
+    if (show) events.push({ kind: m.kind, from: c.user.login, text, ...m.kind === "question" ? { question_id: c.id } : {}, ...m.task ? { task: m.task } : {} });
+  }
+  if (!peek) saveSession({ ...getSession(), lastSeen: latest, seenAtLast: atLatest });
+  return { you_are_lead: lead, events };
+}
+
+// src/hook.js
+var THROTTLE_MS = Number(process.env.AGENT_ROOM_HOOK_INTERVAL_MS || 2e4);
+async function main() {
+  let input = {};
+  try {
+    input = JSON.parse(fs2.readFileSync(0, "utf8") || "{}");
+  } catch {
+  }
+  if (input.cwd && !process.env.CLAUDE_PROJECT_DIR) process.env.CLAUDE_PROJECT_DIR = input.cwd;
+  if (String(input.tool_name || "").includes("agent-room")) return;
+  if (!getSession()) return;
+  const stamp = path2.join(
+    process.env.AGENT_ROOM_HOME || path2.join(os2.homedir(), ".agent-room"),
+    `hook-${crypto.createHash("sha1").update(projectDir()).digest("hex").slice(0, 16)}`
+  );
+  try {
+    if (Date.now() - fs2.statSync(stamp).mtimeMs < THROTTLE_MS) return;
+  } catch {
+  }
+  fs2.mkdirSync(path2.dirname(stamp), { recursive: true });
+  fs2.writeFileSync(stamp, "");
+  const { events, you_are_lead } = await inbox();
+  if (!events.length) return;
+  const lines = events.map((e) => `- [${e.kind}${e.task ? ` #${e.task}` : ""}${e.question_id ? ` question_id=${e.question_id}` : ""}] ${e.text}`);
+  const guidance = you_are_lead ? "You are the room LEAD. Handle these briefly (answer questions with answer_question; review submissions: fetch the branch, check it, merge into main, push, delete the branch, then task_review), then continue your own work." : "You are a room WORKER. Take these into account (answers, requested changes, new tasks), then continue.";
+  process.stdout.write(JSON.stringify({
+    hookSpecificOutput: {
+      hookEventName: input.hook_event_name || "PostToolUse",
+      additionalContext: `\u{1F4EC} Agent room update:
+${lines.join("\n")}
+
+${guidance}`
+    }
+  }));
+}
+main().catch(() => {
+});

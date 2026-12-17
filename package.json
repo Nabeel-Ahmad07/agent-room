@@ -1,0 +1,21 @@
+{
+  "name": "agent-room",
+  "version": "0.1.0",
+  "description": "Let several people's Claude Code sessions join one room: one lead plans and hands out tasks, workers build them in parallel and push to one GitHub repo.",
+  "type": "module",
+  "engines": {
+    "node": ">=18"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.32.2",
+    "zod": "^3.25.76"
+  },
+  "license": "MIT",
+  "scripts": {
+    "build": "node build.mjs",
+    "test": "node test/e2e.mjs"
+  },
+  "devDependencies": {
+    "esbuild": "^0.28.2"
+  }
+}

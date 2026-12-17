@@ -1,0 +1,93 @@
+// End-to-end: 3 users (alice = lead, bob + carol = workers), each with
+// their own MCP server process, sharing a fake GitHub.
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
+import { execFileSync } from "node:child_process";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import assert from "node:assert/strict";
+
+const root = path.resolve(import.meta.dirname, "..");
+const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "agent-room-"));
+const gh = path.join(root, "test/fake-gh.mjs");
+fs.chmodSync(gh, 0o755);
+const envFor = (u) => ({ ...process.env, AGENT_ROOM_GH: gh, FAKE_GH_STATE: path.join(tmp, "gh.json"), FAKE_GH_USER: u,
+  AGENT_ROOM_HOME: path.join(tmp, u), CLAUDE_PROJECT_DIR: path.join(tmp, u, "proj"), AGENT_ROOM_HOOK_INTERVAL_MS: "0" });
+
+// Seed the project repo, owned by alice.
+fs.writeFileSync(path.join(tmp, "gh.json"), JSON.stringify({ repos: { "alice/hack": { owner: "alice", collabs: [], labels: [], issues: [], comments: [] } }, invites: [], seq: 1000, t: 0 }));
+
+async function connect(u) {
+  const c = new Client({ name: u, version: "0" });
+  await c.connect(new StdioClientTransport({ command: "node", args: [path.join(root, "dist/mcp.js")], env: envFor(u) }));
+  return async (name, args = {}) => {
+    const r = await c.callTool({ name, arguments: args });
+    const text = r.content[0].text;
+    if (r.isError) throw new Error(`${u}.${name}: ${text}`);
+    return JSON.parse(text);
+  };
+}
+const [alice, bob, carol] = await Promise.all(["alice", "bob", "carol"].map(connect));
+const log = (...a) => console.log("✓", ...a);
+
+const room = await alice("room_create", { project: "https://github.com/alice/hack", name: "hackathon", invite: ["bob", "carol"] });
+assert.equal(room.code, "alice#1"); log("room created", room.code, JSON.stringify(room.invites));
+
+const jb = await bob("room_join", { code: room.code });
+const jc = await carol("room_join", { code: room.code });
+assert.equal(jb.lead, "alice"); assert.deepEqual(jc.accepted_invites, ["alice/agent-room-hq", "alice/hack"]);
+log("bob & carol joined, invites auto-accepted");
+
+await assert.rejects(bob("task_create", { title: "x", description: "y" }), /Only the lead/); log("workers can't create tasks");
+
+await alice("plan_save", { plan: "Build a todo app. Next.js + SQLite." });
+const t1 = await alice("task_create", { title: "API: todos CRUD", description: "REST endpoints", files: ["src/api/**"] });
+const t2 = await alice("task_create", { title: "UI: todo list page", description: "List + add form", files: ["src/app/**"] });
+const t3 = await alice("task_create", { title: "Auth wiring", description: "core", assignee: "alice" });
+const t4 = await alice("task_create", { title: "E2E tests", description: "after API", depends_on: [t1.id] });
+log("lead created 4 tasks");
+
+const [nb, nc] = await Promise.all([bob("task_next", { wait_seconds: 0 }), carol("task_next", { wait_seconds: 0 })]);
+assert.notEqual(nb.task.id, nc.task.id);
+assert.ok(![t3.id, t4.id].includes(nb.task.id) && ![t3.id, t4.id].includes(nc.task.id));
+log(`parallel claim: bob→#${nb.task.id}, carol→#${nc.task.id} (no double-claim; alice's task & blocked task skipped)`);
+const na = await alice("task_next", { wait_seconds: 0 });
+assert.equal(na.task.id, t3.id); log("lead gets its own task #" + t3.id);
+
+const q = await bob("ask_lead", { question: "Use REST or tRPC?", task: nb.task.id, wait_seconds: 0 });
+// The lead sees it through the hook (as Claude Code would inject it).
+const hookOut = execFileSync("node", [path.join(root, "dist/hook.js")], { env: envFor("alice"), input: JSON.stringify({ hook_event_name: "PostToolUse", tool_name: "Edit" }) }).toString();
+const ctx = JSON.parse(hookOut).hookSpecificOutput.additionalContext;
+assert.match(ctx, /Use REST or tRPC/); assert.match(ctx, /LEAD/); log("hook injected bob's question into lead's context");
+await alice("answer_question", { question_id: q.question_id, text: "REST, keep it simple." });
+const bi = await bob("inbox");
+assert.ok(bi.events.some((e) => e.kind === "answer" && /REST, keep/.test(e.text))); log("bob received the answer");
+
+const apiTask = [nb, nc].find((x) => x.task.id === t1.id);
+const apiWorker = apiTask === nb ? bob : carol;
+const apiName = apiTask === nb ? "bob" : "carol";
+await assert.rejects(apiWorker("task_submit", { task: t1.id, branch: "not-pushed", summary: "x" }), /isn't on GitHub/); log("submit refuses a branch that was never pushed");
+await apiWorker("task_submit", { task: t1.id, branch: apiTask.branch, summary: "CRUD done" });
+const ai = await alice("inbox");
+assert.ok(ai.events.some((e) => e.kind === "submitted" && e.task === t1.id)); log(`lead notified: ${apiName} submitted #${t1.id}`);
+
+await alice("task_review", { task: t1.id, decision: "changes", feedback: "Add validation on POST." });
+const back = await apiWorker("task_next", { wait_seconds: 0 });
+assert.equal(back.task.id, t1.id); assert.equal(back.task.status, "changes");
+assert.ok(back.task.feedback.some((f) => /validation/.test(f))); log("changes requested → task came back to the same worker with feedback");
+
+await apiWorker("task_submit", { task: t1.id, branch: apiTask.branch, summary: "validation added" });
+await alice("task_review", { task: t1.id, decision: "approve" });
+const next = await apiWorker("task_next", { wait_seconds: 0 });
+assert.equal(next.task.id, t4.id); log(`approved → dependent task #${t4.id} unlocked and picked up`);
+
+const st = await carol("room_status");
+assert.deepEqual(st.members.sort(), ["alice", "bob", "carol"]);
+assert.equal(st.tasks.find((t) => t.id === t1.id).status, "done");
+log("room_status:", st.tasks.map((t) => `#${t.id} ${t.status} ${t.assignee || "-"}`).join(" | "));
+
+await bob("claim_lead");
+assert.equal((await alice("room_status")).lead, "bob"); log("lead can be handed over");
+console.log("\nALL TESTS PASSED");
+process.exit(0);

@@ -1,0 +1,15 @@
+{
+  "name": "agent-room",
+  "owner": {
+    "name": "Nabeel Ahmad",
+    "url": "https://github.com/Nabeel-Ahmad07"
+  },
+  "plugins": [
+    {
+      "name": "agent-room",
+      "source": "./",
+      "description": "Team up several people's Claude Code sessions in one room: a lead plans, workers build in parallel."
+    }
+  ],
+  "description": "Agent Room: several people's Claude Code sessions working as one team on a GitHub repo."
+}

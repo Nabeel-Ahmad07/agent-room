@@ -1,0 +1,74 @@
+# Agent Room
+
+Turn several people's Claude Code sessions into one team. One person prompts the **lead** Claude; it plans the project, keeps part of the work, and hands the rest to **worker** Claudes on teammates' computers. Workers build in parallel on their own branches, ask the lead when unsure, and the lead reviews and merges everything into one GitHub repo.
+
+No server, no accounts, no API keys. Rooms live in a private `agent-room-hq` repo that's created automatically on the room creator's GitHub account, so your project repo stays clean.
+
+## Install (each person, once)
+
+In Claude Code (terminal or the Claude desktop app), type:
+
+```
+/plugin marketplace add Nabeel-Ahmad07/agent-room
+/plugin install agent-room@agent-room
+```
+
+Or from a terminal:
+
+```
+claude plugin marketplace add Nabeel-Ahmad07/agent-room
+claude plugin install agent-room@agent-room
+```
+
+Then start a new Claude Code session (or run `/reload-plugins`). You should see the `agent-room` MCP tools in `/mcp` and the skills `/agent-room:room`, `/agent-room:lead` and `/agent-room:worker`.
+
+Requirements: Node 18+ and the GitHub CLI, signed in (`gh auth login`). If `gh` isn't set up, Claude will walk you through it.
+
+To update later: `claude plugin marketplace update agent-room`, then restart Claude Code.
+
+## Use
+
+| Who | Do |
+|---|---|
+| Creator | `/agent-room:room create for github.com/me/my-app, invite ali-dev sara99` → gets a code like `me#3` |
+| Teammates | `/agent-room:room join me#3`, then `/agent-room:worker` and leave the laptop alone |
+| Lead | `/agent-room:lead`, then describe what you're building |
+
+What happens next:
+1. **Plan:** the lead plans and pushes the project skeleton to `main`.
+2. **Tasks:** it creates small, independent tasks, each owning its own files.
+3. **Build:** workers claim tasks (never the same one twice), build them on a `task/...` branch, push, and submit.
+4. **Questions:** workers' questions and finished work reach the lead automatically, through a hook that runs after every step. The lead answers, reviews, squash-merges with clean commit messages, and deletes the branch.
+5. **Feedback:** rejected work goes back to the same worker with feedback, and tasks that depend on others unlock when those merge.
+
+`/agent-room:room status` shows the board.
+
+## How it works
+
+| Room part | Stored in `you/agent-room-hq` (private) |
+|---|---|
+| Room | an issue labelled `room` (plan + who's lead) |
+| Tasks | issues labelled `task`, `room-N`, `status:*` |
+| Claiming | the first claim comment wins (race-safe) |
+| Questions, answers, chat | comments with a hidden JSON tag |
+
+The project repo only ever receives normal branches and commits.
+
+Parts of the plugin:
+- `src/room.js`: all room logic. Swap this file to move rooms to a server later.
+- `src/gh.js`: calls `gh api`, so it uses each person's own GitHub login.
+- `src/mcp.js`: the MCP tools Claude uses.
+- `src/hook.js`: checks the room at most every 20s and adds news to Claude's context.
+- `skills/`: the `lead`, `worker` and `room` playbooks.
+
+## Develop
+
+```
+npm install
+npm run build     # bundles src → dist (commit dist/, the plugin runs from it)
+npm test          # 3 simulated users against a fake GitHub
+```
+
+## Tips
+- **Permissions:** start worker sessions with permission to edit files and run git in the project folder, or they'll wait for clicks.
+- **Usage limits:** each person's Claude plan limits apply to their own session.

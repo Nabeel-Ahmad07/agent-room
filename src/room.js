@@ -1,0 +1,374 @@
+// Room logic. All room state lives in a private GitHub repo
+// ("agent-room-hq") on the room creator's account:
+//   room          = one issue labelled `room`
+//   tasks         = issues labelled `task` + `room-<n>` + `status:<x>`
+//   events/chat   = comments carrying a hidden JSON tag
+// To move to a server later, re-implement the exported functions.
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { api, apiOrNull, whoami } from "./gh.js";
+
+export const HQ_NAME = "agent-room-hq";
+const STATUSES = ["open", "in-progress", "review", "changes", "done"];
+const STATUS_COLORS = { open: "0e8a16", "in-progress": "fbca04", review: "1d76db", changes: "d93f0b", done: "5319e7" };
+
+// ---------- local session (per project folder) ----------
+const HOME = process.env.AGENT_ROOM_HOME || path.join(os.homedir(), ".agent-room");
+const SESS_FILE = path.join(HOME, "sessions.json");
+export const projectDir = () => {
+  const p = path.resolve(process.env.CLAUDE_PROJECT_DIR || process.cwd());
+  return process.platform === "win32" ? p.toLowerCase() : p; // Windows paths are case-insensitive
+};
+
+function readAll() { try { return JSON.parse(fs.readFileSync(SESS_FILE, "utf8")); } catch { return {}; } }
+export function getSession() { return readAll()[projectDir()] || null; }
+export function saveSession(s) {
+  const all = readAll();
+  if (s) all[projectDir()] = s; else delete all[projectDir()];
+  fs.mkdirSync(HOME, { recursive: true });
+  fs.writeFileSync(SESS_FILE, JSON.stringify(all, null, 2));
+}
+function need() {
+  const s = getSession();
+  if (!s) throw new Error("This folder isn't in a room yet. Create one (room_create) or join one with a code (room_join).");
+  return s;
+}
+
+// ---------- tagged comments ----------
+const TAG = /<!-- agent-room (\{.*?\}) -->/s;
+export const meta = (text) => { const m = TAG.exec(text || ""); try { return m ? JSON.parse(m[1]) : null; } catch { return null; } };
+const tag = (obj, human) => `${human}\n\n<!-- agent-room ${JSON.stringify(obj)} -->`;
+const setMeta = (body, obj) => (TAG.test(body) ? body.replace(TAG, `<!-- agent-room ${JSON.stringify(obj)} -->`) : tag(obj, body));
+
+async function comment(s, issue, obj, human) {
+  return api("POST", `repos/${s.hq}/issues/${issue}/comments`, { body: tag({ room: s.room, ...obj }, human) });
+}
+async function allComments(s, issue) {
+  let out = [], page = 1;
+  for (;;) {
+    const batch = await api("GET", `repos/${s.hq}/issues/${issue}/comments?per_page=100&page=${page}`);
+    out = out.concat(batch);
+    if (batch.length < 100) return out;
+    page++;
+  }
+}
+
+// ---------- setup helpers ----------
+async function ensureLabel(hq, name, color = "ededed") {
+  try { await api("POST", `repos/${hq}/labels`, { name, color }); } catch (e) { if (e.status !== 422) throw e; }
+}
+async function ensureHq(me) {
+  const hq = `${me}/${HQ_NAME}`;
+  if (!(await apiOrNull("GET", `repos/${hq}`))) {
+    await api("POST", "user/repos", {
+      name: HQ_NAME, private: true, has_issues: true, auto_init: true,
+      description: "Private coordination space for agent-room (tasks, questions, status). Managed automatically.",
+    });
+  }
+  for (const st of STATUSES) await ensureLabel(hq, `status:${st}`, STATUS_COLORS[st]);
+  await ensureLabel(hq, "room", "000000");
+  await ensureLabel(hq, "task", "c5def5");
+  return hq;
+}
+async function invite(repo, user) {
+  try {
+    const r = await api("PUT", `repos/${repo}/collaborators/${user}`, { permission: "push" });
+    return r ? "invited (they accept automatically when they join)" : "already has access";
+  } catch (e) {
+    if (e.status === 404) return `not invited: GitHub user "${user}" or repo ${repo} not found`;
+    if (e.status === 403) return `not invited: you can't add people to ${repo}; ask its owner to add ${user}`;
+    if (e.status === 422) return `not invited: GitHub refused (is "${user}" the repo owner or already invited?)`;
+    return `not invited: ${e.message}`;
+  }
+}
+function parseRepo(s) {
+  const m = String(s).trim().replace(/\.git$/, "").match(/(?:github\.com[/:])?([\w.-]+)\/([\w.-]+)\/?$/);
+  if (!m) throw new Error(`"${s}" doesn't look like a GitHub repo (owner/name or URL).`);
+  return `${m[1]}/${m[2]}`;
+}
+export function parseCode(code) {
+  const m = String(code).trim().match(/^([\w.-]+)(?:\/([\w.-]+))?#(\d+)$/);
+  if (!m) throw new Error(`"${code}" isn't a room code. Codes look like  owner#7  or  owner/agent-room-hq#7.`);
+  return { hq: `${m[1]}/${m[2] || HQ_NAME}`, room: Number(m[3]) };
+}
+const codeOf = (s) => (s.hq.endsWith(`/${HQ_NAME}`) ? `${s.hq.split("/")[0]}#${s.room}` : `${s.hq}#${s.room}`);
+
+// ---------- room ----------
+export async function roomCreate({ project, name, invite: users = [] }) {
+  const me = await whoami();
+  const projectRepo = parseRepo(project);
+  const hq = await ensureHq(me);
+  const issue = await api("POST", `repos/${hq}/issues`, {
+    title: `Room: ${name || projectRepo}`,
+    body: tag({ kind: "room", project: projectRepo, lead: me, created_by: me },
+      `Agent room for **${projectRepo}**. Managed by agent-room; tasks are issues labelled with this room.`),
+    labels: ["room"],
+  });
+  await ensureLabel(hq, `room-${issue.number}`, "bfdadc");
+  const s = { hq, room: issue.number, me, project: projectRepo, lastSeen: new Date().toISOString() };
+  saveSession(s);
+  const jc = await comment(s, s.room, { kind: "joined", user: me }, `${me} created the room and is the lead.`);
+  saveSession({ ...s, lastSeen: jc.created_at, seenAtLast: [jc.id] }); // use GitHub's clock, not the local one
+  const invites = {};
+  for (const u of users.map((x) => x.replace(/^@/, "")).filter(Boolean)) {
+    invites[u] = { hq: await invite(hq, u), project: await invite(projectRepo, u) };
+  }
+  return { code: codeOf(s), project: projectRepo, lead: me, invites };
+}
+
+export async function roomJoin({ code }) {
+  const { hq, room } = parseCode(code);
+  const me = await whoami();
+  const project0 = await apiOrNull("GET", `repos/${hq}/issues/${room}`);
+  // Accept any pending invitations for the HQ (and later the project) automatically.
+  const invs = (await apiOrNull("GET", "user/repository_invitations?per_page=100")) || [];
+  const accepted = [];
+  const acceptFor = async (full) => {
+    for (const i of invs) if (i.repository?.full_name?.toLowerCase() === full.toLowerCase()) {
+      await api("PATCH", `user/repository_invitations/${i.id}`); accepted.push(full);
+    }
+  };
+  await acceptFor(hq);
+  const issue = project0 || (await apiOrNull("GET", `repos/${hq}/issues/${room}`));
+  if (!issue) throw new Error(`Can't see room ${code}. Ask the room creator to invite your GitHub username (${me}).`);
+  const m = meta(issue.body);
+  if (!m || m.kind !== "room") throw new Error(`${code} is not an agent room.`);
+  await acceptFor(m.project);
+  const s = { hq, room, me, project: m.project };
+  saveSession(s);
+  const jc = await comment(s, room, { kind: "joined", user: me }, `${me} joined the room.`);
+  saveSession({ ...s, lastSeen: jc.created_at, seenAtLast: [jc.id] }); // use GitHub's clock, not the local one
+  return { code: codeOf(s), project: m.project, lead: m.lead, you: me, accepted_invites: accepted };
+}
+
+export function roomLeave() { const s = getSession(); saveSession(null); return { left: s ? codeOf(s) : null }; }
+
+async function roomInfo(s) {
+  const issue = await api("GET", `repos/${s.hq}/issues/${s.room}`);
+  return { issue, meta: meta(issue.body) || {} };
+}
+
+export async function claimLead() {
+  const s = need();
+  const { issue, meta: m } = await roomInfo(s);
+  const prev = m.lead;
+  m.lead = s.me;
+  await api("PATCH", `repos/${s.hq}/issues/${s.room}`, { body: setMeta(issue.body, m) });
+  await comment(s, s.room, { kind: "lead", user: s.me }, `${s.me} is now the lead${prev && prev !== s.me ? ` (was ${prev})` : ""}.`);
+  return { lead: s.me, previous: prev };
+}
+
+export async function savePlan({ plan }) {
+  const s = need();
+  const { issue, meta: m } = await roomInfo(s);
+  if (m.lead !== s.me) throw new Error("Only the lead can save the plan.");
+  await api("PATCH", `repos/${s.hq}/issues/${s.room}`, { body: setMeta(`## Plan\n\n${plan}`, m) });
+  await comment(s, s.room, { kind: "plan" }, `${s.me} updated the plan.`);
+  return { saved: true };
+}
+
+// ---------- tasks ----------
+const statusOf = (t) => (t.labels.map((l) => l.name || l).find((n) => n.startsWith("status:")) || "status:open").slice(7);
+const slug = (t) => t.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 40);
+function shapeTask(t) {
+  const m = meta(t.body) || {};
+  return {
+    id: t.number, title: t.title, status: t.state === "closed" ? "done" : statusOf(t),
+    assignee: t.assignees?.[0]?.login || null, files: m.files || [], depends_on: m.depends_on || [],
+    branch: `task/${t.number}-${slug(t.title)}`,
+  };
+}
+async function listTaskIssues(s) {
+  let out = [], page = 1;
+  for (;;) {
+    const b = await api("GET", `repos/${s.hq}/issues?labels=task,room-${s.room}&state=all&per_page=100&page=${page}`);
+    out = out.concat(b.filter((i) => !i.pull_request));
+    if (b.length < 100) return out;
+    page++;
+  }
+}
+async function setStatus(s, n, status, issue) {
+  const cur = issue || (await api("GET", `repos/${s.hq}/issues/${n}`));
+  const labels = cur.labels.map((l) => l.name).filter((x) => !x.startsWith("status:")).concat(`status:${status}`);
+  await api("PUT", `repos/${s.hq}/issues/${n}/labels`, { labels });
+}
+async function requireLead(s) {
+  const { meta: m } = await roomInfo(s);
+  if (m.lead !== s.me) throw new Error(`Only the lead (${m.lead}) can do this.`);
+  return m;
+}
+
+export async function taskCreate({ title, description, files = [], acceptance = "", depends_on = [], assignee }) {
+  const s = need();
+  await requireLead(s);
+  const body = [
+    description,
+    files.length ? `\n**Files / area you own:**\n${files.map((f) => `- \`${f}\``).join("\n")}` : "",
+    acceptance ? `\n**Done when:**\n${acceptance}` : "",
+    depends_on.length ? `\n**Waits for:** ${depends_on.map((d) => `#${d}`).join(", ")}` : "",
+  ].join("\n");
+  const t = await api("POST", `repos/${s.hq}/issues`, {
+    title, body: tag({ kind: "task", room: s.room, files, depends_on }, body),
+    labels: ["task", `room-${s.room}`, "status:open"],
+    ...(assignee ? { assignees: [assignee.replace(/^@/, "")] } : {}),
+  });
+  await comment(s, s.room, { kind: "task_created", task: t.number, assignee: assignee || null },
+    `New task #${t.number}: ${title}${assignee ? ` (for ${assignee})` : ""}`);
+  const out = shapeTask(t);
+  if (assignee && !out.assignee) out.warning = `GitHub didn't accept "${assignee}" as assignee (they probably haven't joined the room yet), so any free worker can take this task.`;
+  return out;
+}
+
+export async function roomStatus() {
+  const s = need();
+  const { issue, meta: m } = await roomInfo(s);
+  const members = [...new Set((await allComments(s, s.room)).map((c) => meta(c.body)).filter((x) => x?.kind === "joined").map((x) => x.user))];
+  const tasks = (await listTaskIssues(s)).map(shapeTask).sort((a, b) => a.id - b.id);
+  return {
+    code: codeOf(s), project: m.project, lead: m.lead, you: s.me, you_are_lead: m.lead === s.me, members,
+    plan: issue.body.replace(TAG, "").trim(), tasks,
+    hq_url: `https://github.com/${s.hq}/issues?q=label%3Aroom-${s.room}`,
+  };
+}
+
+/** Claim the next task for me. Returns null if nothing is ready. */
+async function tryClaim(s) {
+  const issues = await listTaskIssues(s);
+  const closed = new Set(issues.filter((i) => i.state === "closed").map((i) => i.number));
+  const open = issues.filter((i) => i.state === "open").sort((a, b) => a.number - b.number);
+  const depsOk = (i) => (meta(i.body)?.depends_on || []).every((d) => closed.has(Number(d)));
+  const mine = (i) => i.assignees?.some((a) => a.login === s.me);
+  // 1) work sent back to me, 2) tasks pre-assigned to me, 3) free tasks
+  const ordered = [
+    ...open.filter((i) => mine(i) && statusOf(i) === "changes"),
+    ...open.filter((i) => mine(i) && statusOf(i) === "in-progress"),
+    ...open.filter((i) => mine(i) && statusOf(i) === "open" && depsOk(i)),
+    ...open.filter((i) => !i.assignees?.length && statusOf(i) === "open" && depsOk(i)),
+  ];
+  for (const i of ordered) {
+    if (!mine(i)) {
+      // Race-safe claim: everyone posts a claim comment, the earliest one wins.
+      await comment(s, i.number, { kind: "claim", task: i.number, user: s.me }, `${s.me} is taking this task.`);
+      const claims = (await allComments(s, i.number)).filter((c) => meta(c.body)?.kind === "claim");
+      if (claims[0]?.user?.login !== s.me) continue;
+      await api("POST", `repos/${s.hq}/issues/${i.number}/assignees`, { assignees: [s.me] });
+    }
+    if (statusOf(i) !== "changes") await setStatus(s, i.number, "in-progress", i);
+    const feedback = (await allComments(s, i.number)).map((c) => ({ c, m: meta(c.body) }))
+      .filter((x) => x.m?.kind === "changes" || x.m?.kind === "answer").map((x) => x.c.body.replace(TAG, "").trim());
+    return { ...shapeTask(i), status: statusOf(i), description: i.body.replace(TAG, "").trim(), feedback };
+  }
+  return null;
+}
+
+export async function taskNext({ wait_seconds = 60 }) {
+  const s = need();
+  const until = Date.now() + Math.min(wait_seconds, 240) * 1000;
+  for (;;) {
+    const t = await tryClaim(s);
+    if (t) {
+      const { meta: m } = await roomInfo(s);
+      return { task: t, project: m.project, branch: t.branch };
+    }
+    if (Date.now() >= until) return { task: null, message: "No task ready yet. Check inbox, then call task_next again." };
+    await new Promise((r) => setTimeout(r, 10000));
+  }
+}
+
+export async function taskUpdate({ task, note }) {
+  const s = need();
+  await comment(s, task, { kind: "progress", task }, `**Progress (${s.me}):** ${note}`);
+  return { ok: true };
+}
+
+export async function taskSubmit({ task, branch, summary }) {
+  const s = need();
+  if (!(await apiOrNull("GET", `repos/${s.project}/branches/${encodeURIComponent(branch)}`))) {
+    throw new Error(`Branch "${branch}" isn't on GitHub (${s.project}) yet. Push it first: git push -u origin ${branch}`);
+  }
+  await setStatus(s, task, "review");
+  await comment(s, task, { kind: "submitted", task, branch }, `**Ready for review** on branch \`${branch}\`\n\n${summary}`);
+  await comment(s, s.room, { kind: "submitted", task, branch, user: s.me }, `${s.me} finished #${task} on \`${branch}\`.`);
+  return { ok: true, message: "Submitted. Call task_next for your next task." };
+}
+
+export async function taskReview({ task, decision, feedback = "" }) {
+  const s = need();
+  await requireLead(s);
+  const t = await api("GET", `repos/${s.hq}/issues/${task}`);
+  const who = t.assignees?.[0]?.login || null;
+  if (decision === "approve") {
+    await setStatus(s, task, "done", t);
+    await comment(s, task, { kind: "approved", task, to: who }, `**Merged.** ${feedback}`);
+    await api("PATCH", `repos/${s.hq}/issues/${task}`, { state: "closed" });
+  } else {
+    await setStatus(s, task, "changes", t);
+    await comment(s, task, { kind: "changes", task, to: who }, `**Changes requested:** ${feedback}`);
+  }
+  return { ok: true, task, decision, worker: who };
+}
+
+// ---------- questions & messages ----------
+export async function ask({ question, task, wait_seconds = 90 }) {
+  const s = need();
+  const c = await comment(s, s.room, { kind: "question", task: task || null, user: s.me },
+    `**Question from ${s.me}${task ? ` (task #${task})` : ""}:** ${question}`);
+  const until = Date.now() + Math.min(wait_seconds, 240) * 1000;
+  while (Date.now() < until) {
+    await new Promise((r) => setTimeout(r, 8000));
+    const ans = (await api("GET", `repos/${s.hq}/issues/${s.room}/comments?since=${encodeURIComponent(c.created_at)}&per_page=100`))
+      .find((x) => meta(x.body)?.kind === "answer" && meta(x.body)?.answer_to === c.id);
+    if (ans) return { question_id: c.id, answer: ans.body.replace(TAG, "").trim() };
+  }
+  return { question_id: c.id, answer: null, message: "No answer yet. Keep going on a reasonable assumption; the answer will show up in your inbox." };
+}
+
+export async function answer({ question_id, text }) {
+  const s = need();
+  const q = await api("GET", `repos/${s.hq}/issues/comments/${question_id}`);
+  const qm = meta(q.body) || {};
+  await comment(s, s.room, { kind: "answer", answer_to: Number(question_id), to: qm.user, task: qm.task }, `**Answer for ${qm.user}:** ${text}`);
+  return { ok: true };
+}
+
+export async function message({ text, to }) {
+  const s = need();
+  await comment(s, s.room, { kind: "message", to: to || "all", user: s.me }, `**${s.me}${to ? ` → ${to}` : ""}:** ${text}`);
+  return { ok: true };
+}
+
+// ---------- inbox (used by the tool and by the hook) ----------
+export async function inbox({ peek = false } = {}) {
+  const s = need();
+  const since = s.lastSeen || new Date(0).toISOString();
+  const seenAtLast = new Set(s.seenAtLast || []);
+  // `since` filters on updated_at and has 1-second resolution, so re-check created_at and ids below.
+  let comments = [];
+  for (let page = 1; page <= 10; page++) {
+    const b = await api("GET", `repos/${s.hq}/issues/comments?since=${encodeURIComponent(since)}&sort=created&direction=asc&per_page=100&page=${page}`);
+    comments = comments.concat(b);
+    if (b.length < 100) break;
+  }
+  const { meta: rm } = await roomInfo(s);
+  const lead = rm.lead === s.me;
+  const events = [];
+  let latest = since, atLatest = [...seenAtLast];
+  for (const c of comments) {
+    if (c.created_at < since || (c.created_at === since && seenAtLast.has(c.id))) continue;
+    if (c.created_at > latest) { latest = c.created_at; atLatest = []; }
+    if (c.created_at === latest) atLatest.push(c.id);
+    const m = meta(c.body);
+    if (!m || m.room !== s.room || c.user.login === s.me) continue;
+    const text = c.body.replace(TAG, "").trim();
+    const forMe = !m.to || m.to === "all" || m.to === s.me;
+    const show =
+      (["question", "submitted", "joined"].includes(m.kind) && lead) ||
+      (m.kind === "task_created" && !lead && (!m.assignee || m.assignee === s.me)) ||
+      (["answer", "changes", "approved"].includes(m.kind) && m.to === s.me) ||
+      (m.kind === "message" && forMe) || m.kind === "lead" || m.kind === "plan";
+    if (show) events.push({ kind: m.kind, from: c.user.login, text, ...(m.kind === "question" ? { question_id: c.id } : {}), ...(m.task ? { task: m.task } : {}) });
+  }
+  if (!peek) saveSession({ ...getSession(), lastSeen: latest, seenAtLast: atLatest });
+  return { you_are_lead: lead, events };
+}
