@@ -4,6 +4,7 @@
 //   tasks         = issues labelled `task` + `room-<n>` + `status:<x>`
 //   events/chat   = comments carrying a hidden JSON tag
 // To move to a server later, re-implement the exported functions.
+import crypto from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -42,7 +43,7 @@ const tag = (obj, human) => `${human}\n\n<!-- agent-room ${JSON.stringify(obj)} 
 const setMeta = (body, obj) => (TAG.test(body) ? body.replace(TAG, `<!-- agent-room ${JSON.stringify(obj)} -->`) : tag(obj, body));
 
 async function comment(s, issue, obj, human) {
-  return api("POST", `repos/${s.hq}/issues/${issue}/comments`, { body: tag({ room: s.room, ...obj }, human) });
+  return api("POST", `repos/${s.hq}/issues/${issue}/comments`, { body: tag({ room: s.room, ...(s.sid ? { sid: s.sid } : {}), ...obj }, human) });
 }
 async function allComments(s, issue) {
   let out = [], page = 1;
@@ -106,7 +107,7 @@ export async function roomCreate({ project, name, invite: users = [] }) {
     labels: ["room"],
   });
   await ensureLabel(hq, `room-${issue.number}`, "bfdadc");
-  const s = { hq, room: issue.number, me, project: projectRepo, lastSeen: new Date().toISOString() };
+  const s = { hq, room: issue.number, me, project: projectRepo, sid: crypto.randomUUID().slice(0, 8), lastSeen: new Date().toISOString() };
   saveSession(s);
   const jc = await comment(s, s.room, { kind: "joined", user: me }, `${me} created the room and is the lead.`);
   saveSession({ ...s, lastSeen: jc.created_at, seenAtLast: [jc.id] }); // use GitHub's clock, not the local one
@@ -135,7 +136,7 @@ export async function roomJoin({ code }) {
   const m = meta(issue.body);
   if (!m || m.kind !== "room") throw new Error(`${code} is not an agent room.`);
   await acceptFor(m.project);
-  const s = { hq, room, me, project: m.project };
+  const s = { hq, room, me, project: m.project, sid: crypto.randomUUID().slice(0, 8) };
   saveSession(s);
   const jc = await comment(s, room, { kind: "joined", user: me }, `${me} joined the room.`);
   saveSession({ ...s, lastSeen: jc.created_at, seenAtLast: [jc.id] }); // use GitHub's clock, not the local one
@@ -359,7 +360,8 @@ export async function inbox({ peek = false } = {}) {
     if (c.created_at > latest) { latest = c.created_at; atLatest = []; }
     if (c.created_at === latest) atLatest.push(c.id);
     const m = meta(c.body);
-    if (!m || m.room !== s.room || c.user.login === s.me) continue;
+    if (!m || m.room !== s.room) continue;
+    if (m.sid ? m.sid === s.sid : c.user.login === s.me) continue; // skip only our own session's comments
     const text = c.body.replace(TAG, "").trim();
     const forMe = !m.to || m.to === "all" || m.to === s.me;
     const show =

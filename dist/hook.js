@@ -115,7 +115,8 @@ async function inbox({ peek = false } = {}) {
     }
     if (c.created_at === latest) atLatest.push(c.id);
     const m = meta(c.body);
-    if (!m || m.room !== s.room || c.user.login === s.me) continue;
+    if (!m || m.room !== s.room) continue;
+    if (m.sid ? m.sid === s.sid : c.user.login === s.me) continue;
     const text = c.body.replace(TAG, "").trim();
     const forMe = !m.to || m.to === "all" || m.to === s.me;
     const show = ["question", "submitted", "joined"].includes(m.kind) && lead || m.kind === "task_created" && !lead && (!m.assignee || m.assignee === s.me) || ["answer", "changes", "approved"].includes(m.kind) && m.to === s.me || m.kind === "message" && forMe || m.kind === "lead" || m.kind === "plan";

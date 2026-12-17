@@ -21562,6 +21562,7 @@ var StdioServerTransport = class {
 };
 
 // src/room.js
+import crypto from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -21664,7 +21665,7 @@ var tag = (obj, human) => `${human}
 <!-- agent-room ${JSON.stringify(obj)} -->`;
 var setMeta = (body, obj) => TAG.test(body) ? body.replace(TAG, `<!-- agent-room ${JSON.stringify(obj)} -->`) : tag(obj, body);
 async function comment(s, issue2, obj, human) {
-  return api("POST", `repos/${s.hq}/issues/${issue2}/comments`, { body: tag({ room: s.room, ...obj }, human) });
+  return api("POST", `repos/${s.hq}/issues/${issue2}/comments`, { body: tag({ room: s.room, ...s.sid ? { sid: s.sid } : {}, ...obj }, human) });
 }
 async function allComments(s, issue2) {
   let out = [], page = 1;
@@ -21733,7 +21734,7 @@ async function roomCreate({ project, name, invite: users = [] }) {
     labels: ["room"]
   });
   await ensureLabel(hq, `room-${issue2.number}`, "bfdadc");
-  const s = { hq, room: issue2.number, me, project: projectRepo, lastSeen: (/* @__PURE__ */ new Date()).toISOString() };
+  const s = { hq, room: issue2.number, me, project: projectRepo, sid: crypto.randomUUID().slice(0, 8), lastSeen: (/* @__PURE__ */ new Date()).toISOString() };
   saveSession(s);
   const jc = await comment(s, s.room, { kind: "joined", user: me }, `${me} created the room and is the lead.`);
   saveSession({ ...s, lastSeen: jc.created_at, seenAtLast: [jc.id] });
@@ -21761,7 +21762,7 @@ async function roomJoin({ code }) {
   const m = meta(issue2.body);
   if (!m || m.kind !== "room") throw new Error(`${code} is not an agent room.`);
   await acceptFor(m.project);
-  const s = { hq, room, me, project: m.project };
+  const s = { hq, room, me, project: m.project, sid: crypto.randomUUID().slice(0, 8) };
   saveSession(s);
   const jc = await comment(s, room, { kind: "joined", user: me }, `${me} joined the room.`);
   saveSession({ ...s, lastSeen: jc.created_at, seenAtLast: [jc.id] });
@@ -21995,7 +21996,8 @@ async function inbox({ peek = false } = {}) {
     }
     if (c.created_at === latest) atLatest.push(c.id);
     const m = meta(c.body);
-    if (!m || m.room !== s.room || c.user.login === s.me) continue;
+    if (!m || m.room !== s.room) continue;
+    if (m.sid ? m.sid === s.sid : c.user.login === s.me) continue;
     const text = c.body.replace(TAG, "").trim();
     const forMe = !m.to || m.to === "all" || m.to === s.me;
     const show = ["question", "submitted", "joined"].includes(m.kind) && lead || m.kind === "task_created" && !lead && (!m.assignee || m.assignee === s.me) || ["answer", "changes", "approved"].includes(m.kind) && m.to === s.me || m.kind === "message" && forMe || m.kind === "lead" || m.kind === "plan";
@@ -22006,7 +22008,7 @@ async function inbox({ peek = false } = {}) {
 }
 
 // src/mcp.js
-var server = new McpServer({ name: "agent-room", version: "0.1.0" });
+var server = new McpServer({ name: "agent-room", version: "0.1.1" });
 var tool = (name, description, shape, fn) => server.tool(name, description, shape, async (args) => {
   try {
     const out = await fn(args || {});

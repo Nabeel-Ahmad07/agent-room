@@ -3,7 +3,7 @@ import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js"
 import { z } from "zod";
 import * as R from "./room.js";
 
-const server = new McpServer({ name: "agent-room", version: "0.1.0" });
+const server = new McpServer({ name: "agent-room", version: "0.1.1" });
 
 const tool = (name, description, shape, fn) =>
   server.tool(name, description, shape, async (args) => {

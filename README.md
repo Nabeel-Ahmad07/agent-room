@@ -66,8 +66,24 @@ Parts of the plugin:
 ```
 npm install
 npm run build     # bundles src → dist (commit dist/, the plugin runs from it)
-npm test          # 3 simulated users against a fake GitHub
+npm test          # 3 simulated users against a fake GitHub (offline)
+claude plugin validate .
 ```
+
+Live smoke test against real GitHub (uses your `gh` login, creates a room and the private `agent-room-hq` repo if missing):
+
+```
+gh repo create <you>/agent-room-smoke-test --private --add-readme
+node test/live-smoke.mjs <you>/agent-room-smoke-test <empty work folder>
+```
+
+It runs a lead and a worker in two folders and walks the full flow: claim, ask/answer, the hook, submit, send back with feedback, squash-merge, approve, dependency unlock.
+
+## Notes
+- One GitHub account can be lead in one folder and a worker in another: each folder gets its own session id, and you only skip events your own folder created. (With one account, every folder counts as the lead, so the lead-only checks don't separate them.)
+- If a lead assigns a task to someone who hasn't joined yet, GitHub drops the assignee and `task_create` says so; any free worker can then take the task.
+- The hook runs after every tool call in **every** Claude Code session, but exits at once in folders that aren't in a room, and checks GitHub at most every 20 seconds.
+- Room sessions are stored in `~/.agent-room/sessions.json`, one per project folder.
 
 ## Tips
 - **Permissions:** start worker sessions with permission to edit files and run git in the project folder, or they'll wait for clicks.
