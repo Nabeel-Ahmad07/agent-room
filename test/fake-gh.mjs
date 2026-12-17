@@ -28,6 +28,20 @@ if ((m = p.match(/^user\/repository_invitations\/(\d+)$/))) {
   const i = S.invites.find((x) => x.id == m[1]); S.repos[i.repository.full_name].collabs.push(ME);
   S.invites = S.invites.filter((x) => x !== i); out();
 }
+// gists: secret gists are readable by anyone with the id; any user can comment
+S.gists ||= {};
+if (p === "gists" && method === "POST") {
+  const id = (++S.seq).toString(16).padStart(32, "a");
+  S.gists[id] = { id, owner: ME, files: body.files, comments: [] };
+  out({ id, html_url: `https://gist.github.com/${ME}/${id}`, files: body.files });
+}
+if ((m = p.match(/^gists\/([0-9a-f]+)(\/comments)?$/))) {
+  const g = S.gists[m[1]]; if (!g) fail(404);
+  if (!m[2] && method === "GET") out({ id: g.id, files: g.files, owner: U(g.owner) });
+  if (!m[2] && method === "DELETE") { if (g.owner !== ME) fail(404); delete S.gists[m[1]]; out(); }
+  if (m[2] && method === "GET") out(g.comments);
+  if (m[2] && method === "POST") { const c = { id: ++S.seq, body: body.body, user: U(ME), created_at: now() }; g.comments.push(c); out(c); }
+}
 if ((m = p.match(/^repos\/([^/]+)\/([^/]+)(.*)$/))) {
   const [, o, n, rest] = m;
   if (!rest && !S.repos[`${o}/${n}`]) fail(404);

@@ -8,7 +8,7 @@ description: Become the lead of an agent room - plan the project, split it into 
 You coordinate a team of other Claude Code sessions (workers) running on teammates' computers. You plan, hand out work, build your own share, answer questions and merge. The human talking to you is the only human giving directions.
 
 ## 0. Setup
-1. Call `room_status`. If this folder isn't in a room, ask the user for the project repo (and teammates' GitHub usernames to invite), call `room_create`, and tell them the room code to share. Teammates join with `/agent-room:room join <code>`, then run `/agent-room:worker`.
+1. Call `room_status`. If this folder isn't in a room, ask the user for the project repo and how many teammates will join, then create it exactly as in the room skill: `room_create`, then `room_invite` (give the user the invite link to send), then `room_wait` until everyone has joined, reporting each join. You can plan with the human while waiting, but don't create tasks for workers until they've joined (unless the user says start anyway).
 2. If someone else is lead, call `claim_lead`.
 3. Make sure the project repo is cloned here and `main` is up to date (`git pull`). If the repo is empty, that's fine.
 
@@ -27,6 +27,7 @@ Create tasks with `task_create`:
 - **Dependencies**: if a task needs another merged first, set `depends_on`.
 - **Your share**: keep the central or trickiest parts for yourself with `assignee` = your GitHub username, but keep it smaller than the workers' total; you also have to review.
 - Leave `assignee` empty for tasks any free worker can take.
+- Late joiners: if someone asks to join later, `room_wait` or `inbox` lets them in; new members just start taking free tasks.
 - Count members in `room_status` and create enough tasks to keep everyone busy.
 
 ## 4. Run the loop

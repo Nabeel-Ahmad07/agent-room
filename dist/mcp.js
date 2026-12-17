@@ -21744,7 +21744,11 @@ async function roomCreate({ project, name, invite: users = [] }) {
   }
   return { code: codeOf(s), project: projectRepo, lead: me, invites };
 }
-async function roomJoin({ code }) {
+async function roomJoin({ code, wait_seconds = 180 }) {
+  const gid = parseInvite(code);
+  return gid ? joinByInvite(gid, wait_seconds) : joinByCode(code);
+}
+async function joinByCode(code) {
   const { hq, room } = parseCode(code);
   const me = await whoami();
   const project0 = await apiOrNull("GET", `repos/${hq}/issues/${room}`);
@@ -21767,6 +21771,169 @@ async function roomJoin({ code }) {
   const jc = await comment(s, room, { kind: "joined", user: me }, `${me} joined the room.`);
   saveSession({ ...s, lastSeen: jc.created_at, seenAtLast: [jc.id] });
   return { code: codeOf(s), project: m.project, lead: m.lead, you: me, accepted_invites: accepted };
+}
+var INVITE_FILE = "agent-room-invite.json";
+var PLUGIN_SOURCE = "Nabeel-Ahmad07/agent-room";
+var sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+function parseInvite(text) {
+  const m = String(text).match(/gist\.github(?:usercontent)?\.com\/(?:[\w-]+\/)?([0-9a-f]{20,})/i);
+  return m ? m[1] : null;
+}
+async function readInvite(gid) {
+  const g = await apiOrNull("GET", `gists/${gid}`);
+  if (!g) return null;
+  try {
+    const info = JSON.parse(g.files?.[INVITE_FILE]?.content || "{}");
+    return info.kind === "agent-room-invite" ? info : null;
+  } catch {
+    return null;
+  }
+}
+var gistComments = (gid) => api("GET", `gists/${gid}/comments?per_page=100`);
+var gistComment = (gid, obj, human) => api("POST", `gists/${gid}/comments`, { body: tag(obj, human) });
+var isHqOwner = (s) => s.hq.split("/")[0].toLowerCase() === s.me.toLowerCase();
+async function roomInvite({ uses = 5, hours = 48 } = {}) {
+  const s = need();
+  if (!isHqOwner(s)) throw new Error(`Only the room creator (${s.hq.split("/")[0]}) can make invite links, because only they can add people to ${s.hq}.`);
+  const { issue: issue2, meta: m } = await roomInfo(s);
+  uses = Math.max(1, Math.min(Number(uses) || 5, 50));
+  const expires_at = new Date(Date.now() + Math.max(1, Math.min(Number(hours) || 48, 24 * 30)) * 36e5).toISOString();
+  const info = { kind: "agent-room-invite", v: 1, code: codeOf(s), hq: s.hq, room: s.room, project: m.project, host: s.me, max_uses: uses, expires_at };
+  const readme = [
+    `# Agent Room invite`,
+    ``,
+    `**${s.me}** invited you to build **${m.project}** together, each with your own Claude Code.`,
+    ``,
+    `1. In Claude Code, install the plugin (once):`,
+    `   \`/plugin marketplace add ${PLUGIN_SOURCE}\` then \`/plugin install agent-room@agent-room\`, then restart Claude Code.`,
+    `   You also need the GitHub CLI signed in (\`gh auth login\`); Claude can help with that.`,
+    `2. Open Claude Code in a new, empty folder for the project and say: **join the agent room <paste this page's link>**`,
+    ``,
+    `Claude will ask to be let in, accept the GitHub invites, clone the project and tell you when you're in.`,
+    ``,
+    `Keep this link private: anyone with it can join (up to ${uses} people, until ${expires_at.slice(0, 16).replace("T", " ")} UTC).`
+  ].join("\n");
+  const g = await api("POST", "gists", {
+    description: `Agent Room invite: ${m.project}`,
+    public: false,
+    files: { "README.md": { content: readme }, [INVITE_FILE]: { content: JSON.stringify(info, null, 2) } }
+  });
+  m.invites = [...m.invites || [], g.id];
+  await api("PATCH", `repos/${s.hq}/issues/${s.room}`, { body: setMeta(issue2.body, m) });
+  return {
+    link: g.html_url,
+    max_uses: uses,
+    expires_at,
+    next: "Send this link to your teammates. They paste it into their Claude Code (with the agent-room plugin) and say 'join the agent room <link>'. Then call room_wait to let them in and see when everyone has joined."
+  };
+}
+async function admitPending(s, m) {
+  if (!isHqOwner(s) || !(m.invites || []).length) return [];
+  const admitted = [];
+  for (const gid of m.invites) {
+    const info = await readInvite(gid);
+    if (!info) continue;
+    const comments = await gistComments(gid);
+    const replies = comments.map((c) => meta(c.body)).filter((x) => x && (x.kind === "admitted" || x.kind === "refused"));
+    const handled = new Set(replies.map((x) => x.request));
+    let used = replies.filter((x) => x.kind === "admitted").length;
+    for (const c of comments) {
+      if (meta(c.body)?.kind !== "join_request" || handled.has(c.id)) continue;
+      const user = c.user.login;
+      handled.add(c.id);
+      const why = Date.now() > Date.parse(info.expires_at) ? "this invite link has expired" : used >= info.max_uses ? "this invite link has been used up" : null;
+      if (why) {
+        await gistComment(gid, { kind: "refused", request: c.id, user }, `Sorry @${user}, ${why}. Ask ${info.host} for a new link.`);
+        continue;
+      }
+      const res = { user, hq: await invite(s.hq, user), project: await invite(info.project, user) };
+      await gistComment(gid, { kind: "admitted", request: c.id, user }, `Welcome @${user}! You've been invited; your Claude will accept and join.`);
+      used++;
+      admitted.push(res);
+    }
+  }
+  return admitted;
+}
+async function joinByInvite(gid, wait_seconds) {
+  const me = await whoami();
+  const info = await readInvite(gid);
+  if (!info) throw new Error("This invite link doesn't work: it was closed, mistyped, or isn't an agent room invite. Ask for a new link.");
+  const roomVisible = async () => !!await apiOrNull("GET", `repos/${info.hq}/issues/${info.room}`);
+  const hqInvitePending = async () => (await apiOrNull("GET", "user/repository_invitations?per_page=100") || []).some((i) => i.repository?.full_name?.toLowerCase() === info.hq.toLowerCase());
+  if (!await roomVisible() && !await hqInvitePending()) {
+    if (Date.now() > Date.parse(info.expires_at)) throw new Error(`This invite link expired. Ask ${info.host} for a new one.`);
+    let comments = await gistComments(gid);
+    let req = comments.find((c) => c.user.login === me && meta(c.body)?.kind === "join_request");
+    if (!req) req = await gistComment(gid, { kind: "join_request", user: me }, `${me} would like to join.`);
+    const until = Date.now() + Math.min(Number(wait_seconds) || 0, 240) * 1e3;
+    for (; ; ) {
+      const reply = comments.map((c) => meta(c.body)).find((x) => x?.request === req.id);
+      if (reply?.kind === "refused") throw new Error(`${info.host}'s room didn't let you in: the invite link has expired or been used up. Ask for a new link.`);
+      if (reply?.kind === "admitted") break;
+      if (Date.now() >= until) {
+        return {
+          joined: false,
+          waiting: true,
+          host: info.host,
+          you: me,
+          message: `Asked ${info.host} to let you in (as GitHub user ${me}). Their Claude lets you in automatically while it's running. Call room_join with the same link again in a minute.`
+        };
+      }
+      await sleep(6e3);
+      comments = await gistComments(gid);
+    }
+  }
+  return { joined: true, ...await joinByCode(info.code) };
+}
+async function roomWait({ members = 1, wait_seconds = 120 } = {}) {
+  const s = need();
+  const until = Date.now() + Math.min(Number(wait_seconds) || 0, 240) * 1e3;
+  const admitted = [];
+  let before = null;
+  for (; ; ) {
+    const { meta: m } = await roomInfo(s);
+    admitted.push(...await admitPending(s, m));
+    const joins = (await allComments(s, s.room)).map((c) => ({ m: meta(c.body), login: c.user.login })).filter((x) => x.m?.kind === "joined");
+    const others = /* @__PURE__ */ new Map();
+    for (const j of joins) {
+      if (j.m.sid ? j.m.sid === s.sid : j.login === s.me) continue;
+      others.set(j.login === s.me ? `self:${j.m.sid}` : j.login, j.login);
+    }
+    const joined = [...others.values()];
+    const ready = joined.length >= members;
+    if (before === null) before = joined;
+    const new_joins = joined.filter((u, i) => i >= before.length);
+    if (ready || new_joins.length || Date.now() >= until) {
+      return {
+        ready,
+        joined,
+        new_joins,
+        expected: Number(members),
+        still_waiting_for: Math.max(0, members - joined.length),
+        let_in_now: admitted,
+        invite_links: (m.invites || []).map((id) => `https://gist.github.com/${id}`),
+        message: ready ? "Everyone has joined. You can start." : "Not everyone has joined yet. Call room_wait again to keep waiting (or start anyway)."
+      };
+    }
+    await sleep(8e3);
+  }
+}
+async function roomInviteClose() {
+  const s = need();
+  if (!isHqOwner(s)) throw new Error("Only the room creator can close invite links.");
+  const { issue: issue2, meta: m } = await roomInfo(s);
+  const closed = [];
+  for (const gid of m.invites || []) {
+    try {
+      await api("DELETE", `gists/${gid}`);
+    } catch (e) {
+      if (e.status !== 404) throw e;
+    }
+    closed.push(gid);
+  }
+  m.invites = [];
+  await api("PATCH", `repos/${s.hq}/issues/${s.room}`, { body: setMeta(issue2.body, m) });
+  return { closed: closed.length, message: closed.length ? "Invite links closed; they no longer work. People already in the room stay." : "There were no open invite links." };
 }
 function roomLeave() {
   const s = getSession();
@@ -21873,6 +22040,7 @@ async function roomStatus() {
     members,
     plan: issue2.body.replace(TAG, "").trim(),
     tasks,
+    invite_links: (m.invites || []).map((id) => `https://gist.github.com/${id}`),
     hq_url: `https://github.com/${s.hq}/issues?q=label%3Aroom-${s.room}`
   };
 }
@@ -22004,11 +22172,11 @@ async function inbox({ peek = false } = {}) {
     if (show) events.push({ kind: m.kind, from: c.user.login, text, ...m.kind === "question" ? { question_id: c.id } : {}, ...m.task ? { task: m.task } : {} });
   }
   if (!peek) saveSession({ ...getSession(), lastSeen: latest, seenAtLast: atLatest });
-  return { you_are_lead: lead, events };
+  return { you_are_lead: lead, events, room: rm };
 }
 
 // src/mcp.js
-var server = new McpServer({ name: "agent-room", version: "0.1.1" });
+var server = new McpServer({ name: "agent-room", version: "0.1.2" });
 var tool = (name, description, shape, fn) => server.tool(name, description, shape, async (args) => {
   try {
     const out = await fn(args || {});
@@ -22029,10 +22197,32 @@ tool(
 );
 tool(
   "room_join",
-  "Join a room with a code like 'owner#7'. Accepts the GitHub invites automatically.",
-  { code: external_exports.string() },
+  "Join a room with an invite link (a gist.github.com URL from the room creator) or a code like 'owner#7'. With a link, it asks to be let in and waits up to wait_seconds; then it accepts the GitHub invites and joins. If it returns joined:false/waiting:true, call it again with the same link a little later.",
+  {
+    code: external_exports.string().describe("Invite link (https://gist.github.com/...) or room code (owner#7)"),
+    wait_seconds: external_exports.number().optional().describe("How long to wait to be let in. Default 180, max 240")
+  },
   roomJoin
 );
+tool(
+  "room_invite",
+  "ROOM CREATOR ONLY. Make an invite link to send to teammates. Anyone with the link can join (up to 'uses' people, until it expires), so keep it private. After sharing it, call room_wait.",
+  {
+    uses: external_exports.number().optional().describe("How many people may join with this link. Default 5"),
+    hours: external_exports.number().optional().describe("Hours until the link expires. Default 48")
+  },
+  roomInvite
+);
+tool(
+  "room_wait",
+  "ROOM CREATOR / LEAD. Let in teammates who used the invite link and wait until 'members' teammates (not counting you) have joined. Returns who joined. Call again if ready is false.",
+  {
+    members: external_exports.number().describe("How many teammates you expect, not counting yourself"),
+    wait_seconds: external_exports.number().optional().describe("Default 120, max 240")
+  },
+  roomWait
+);
+tool("room_invite_close", "ROOM CREATOR ONLY. Close all invite links for this room so nobody else can join with them.", {}, roomInviteClose);
 tool("room_status", "Show the room: lead, members, plan and every task with its status and owner.", {}, roomStatus);
 tool("room_leave", "Disconnect this project folder from its room (nothing is deleted).", {}, async () => roomLeave());
 tool("claim_lead", "Make yourself the lead of this room.", {}, claimLead);
@@ -22092,5 +22282,9 @@ tool(
   { text: external_exports.string(), to: external_exports.string().optional().describe("GitHub username; omit for everyone") },
   message
 );
-tool("inbox", "Read new room events for you: questions, submissions, answers, feedback, new tasks, messages.", {}, () => inbox());
+tool("inbox", "Read new room events for you: questions, submissions, answers, feedback, new tasks, messages.", {}, async () => {
+  const { room, ...out } = await inbox();
+  const let_in = await admitPending(getSession(), room || {});
+  return let_in.length ? { ...out, let_in } : out;
+});
 await server.connect(new StdioServerTransport());

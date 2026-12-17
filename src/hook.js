@@ -23,9 +23,12 @@ async function main() {
   fs.mkdirSync(path.dirname(stamp), { recursive: true });
   fs.writeFileSync(stamp, "");
 
-  const { events, you_are_lead } = await R.inbox();
-  if (!events.length) return;
-  const lines = events.map((e) => `- [${e.kind}${e.task ? ` #${e.task}` : ""}${e.question_id ? ` question_id=${e.question_id}` : ""}] ${e.text}`);
+  const { events, you_are_lead, room } = await R.inbox();
+  // Room creator: let in anyone who asked through an invite link.
+  let admitted = [];
+  try { admitted = await R.admitPending(R.getSession(), room || {}); } catch {}
+  if (!events.length && !admitted.length) return;
+  const lines = admitted.map((a) => `- [let in] ${a.user} used your invite link and was invited (they'll show as joined in a moment)`).concat(events.map((e) => `- [${e.kind}${e.task ? ` #${e.task}` : ""}${e.question_id ? ` question_id=${e.question_id}` : ""}] ${e.text}`));
   const guidance = you_are_lead
     ? "You are the room LEAD. Handle these briefly (answer questions with answer_question; review submissions: fetch the branch, check it, merge into main, push, delete the branch, then task_review), then continue your own work."
     : "You are a room WORKER. Take these into account (answers, requested changes, new tasks), then continue.";

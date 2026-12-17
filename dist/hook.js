@@ -50,6 +50,14 @@ async function api(method, path3, body) {
   const out = await run(args, body !== void 0 ? JSON.stringify(body) : void 0);
   return out.trim() ? JSON.parse(out) : null;
 }
+async function apiOrNull(method, path3, body) {
+  try {
+    return await api(method, path3, body);
+  } catch (e) {
+    if (e.status === 404) return null;
+    throw e;
+  }
+}
 
 // src/room.js
 var HOME = process.env.AGENT_ROOM_HOME || path.join(os.homedir(), ".agent-room");
@@ -89,6 +97,61 @@ var meta = (text) => {
     return null;
   }
 };
+var tag = (obj, human) => `${human}
+
+<!-- agent-room ${JSON.stringify(obj)} -->`;
+async function invite(repo, user) {
+  try {
+    const r = await api("PUT", `repos/${repo}/collaborators/${user}`, { permission: "push" });
+    return r ? "invited (they accept automatically when they join)" : "already has access";
+  } catch (e) {
+    if (e.status === 404) return `not invited: GitHub user "${user}" or repo ${repo} not found`;
+    if (e.status === 403) return `not invited: you can't add people to ${repo}; ask its owner to add ${user}`;
+    if (e.status === 422) return `not invited: GitHub refused (is "${user}" the repo owner or already invited?)`;
+    return `not invited: ${e.message}`;
+  }
+}
+var INVITE_FILE = "agent-room-invite.json";
+async function readInvite(gid) {
+  const g = await apiOrNull("GET", `gists/${gid}`);
+  if (!g) return null;
+  try {
+    const info = JSON.parse(g.files?.[INVITE_FILE]?.content || "{}");
+    return info.kind === "agent-room-invite" ? info : null;
+  } catch {
+    return null;
+  }
+}
+var gistComments = (gid) => api("GET", `gists/${gid}/comments?per_page=100`);
+var gistComment = (gid, obj, human) => api("POST", `gists/${gid}/comments`, { body: tag(obj, human) });
+var isHqOwner = (s) => s.hq.split("/")[0].toLowerCase() === s.me.toLowerCase();
+async function admitPending(s, m) {
+  if (!isHqOwner(s) || !(m.invites || []).length) return [];
+  const admitted = [];
+  for (const gid of m.invites) {
+    const info = await readInvite(gid);
+    if (!info) continue;
+    const comments = await gistComments(gid);
+    const replies = comments.map((c) => meta(c.body)).filter((x) => x && (x.kind === "admitted" || x.kind === "refused"));
+    const handled = new Set(replies.map((x) => x.request));
+    let used = replies.filter((x) => x.kind === "admitted").length;
+    for (const c of comments) {
+      if (meta(c.body)?.kind !== "join_request" || handled.has(c.id)) continue;
+      const user = c.user.login;
+      handled.add(c.id);
+      const why = Date.now() > Date.parse(info.expires_at) ? "this invite link has expired" : used >= info.max_uses ? "this invite link has been used up" : null;
+      if (why) {
+        await gistComment(gid, { kind: "refused", request: c.id, user }, `Sorry @${user}, ${why}. Ask ${info.host} for a new link.`);
+        continue;
+      }
+      const res = { user, hq: await invite(s.hq, user), project: await invite(info.project, user) };
+      await gistComment(gid, { kind: "admitted", request: c.id, user }, `Welcome @${user}! You've been invited; your Claude will accept and join.`);
+      used++;
+      admitted.push(res);
+    }
+  }
+  return admitted;
+}
 async function roomInfo(s) {
   const issue = await api("GET", `repos/${s.hq}/issues/${s.room}`);
   return { issue, meta: meta(issue.body) || {} };
@@ -123,7 +186,7 @@ async function inbox({ peek = false } = {}) {
     if (show) events.push({ kind: m.kind, from: c.user.login, text, ...m.kind === "question" ? { question_id: c.id } : {}, ...m.task ? { task: m.task } : {} });
   }
   if (!peek) saveSession({ ...getSession(), lastSeen: latest, seenAtLast: atLatest });
-  return { you_are_lead: lead, events };
+  return { you_are_lead: lead, events, room: rm };
 }
 
 // src/hook.js
@@ -147,9 +210,14 @@ async function main() {
   }
   fs2.mkdirSync(path2.dirname(stamp), { recursive: true });
   fs2.writeFileSync(stamp, "");
-  const { events, you_are_lead } = await inbox();
-  if (!events.length) return;
-  const lines = events.map((e) => `- [${e.kind}${e.task ? ` #${e.task}` : ""}${e.question_id ? ` question_id=${e.question_id}` : ""}] ${e.text}`);
+  const { events, you_are_lead, room } = await inbox();
+  let admitted = [];
+  try {
+    admitted = await admitPending(getSession(), room || {});
+  } catch {
+  }
+  if (!events.length && !admitted.length) return;
+  const lines = admitted.map((a) => `- [let in] ${a.user} used your invite link and was invited (they'll show as joined in a moment)`).concat(events.map((e) => `- [${e.kind}${e.task ? ` #${e.task}` : ""}${e.question_id ? ` question_id=${e.question_id}` : ""}] ${e.text}`));
   const guidance = you_are_lead ? "You are the room LEAD. Handle these briefly (answer questions with answer_question; review submissions: fetch the branch, check it, merge into main, push, delete the branch, then task_review), then continue your own work." : "You are a room WORKER. Take these into account (answers, requested changes, new tasks), then continue.";
   process.stdout.write(JSON.stringify({
     hookSpecificOutput: {

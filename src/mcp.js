@@ -3,7 +3,7 @@ import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js"
 import { z } from "zod";
 import * as R from "./room.js";
 
-const server = new McpServer({ name: "agent-room", version: "0.1.1" });
+const server = new McpServer({ name: "agent-room", version: "0.1.2" });
 
 const tool = (name, description, shape, fn) =>
   server.tool(name, description, shape, async (args) => {
@@ -22,8 +22,22 @@ tool("room_create",
     invite: z.array(z.string()).optional().describe("Teammates' GitHub usernames") },
   R.roomCreate);
 
-tool("room_join", "Join a room with a code like 'owner#7'. Accepts the GitHub invites automatically.",
-  { code: z.string() }, R.roomJoin);
+tool("room_join",
+  "Join a room with an invite link (a gist.github.com URL from the room creator) or a code like 'owner#7'. With a link, it asks to be let in and waits up to wait_seconds; then it accepts the GitHub invites and joins. If it returns joined:false/waiting:true, call it again with the same link a little later.",
+  { code: z.string().describe("Invite link (https://gist.github.com/...) or room code (owner#7)"),
+    wait_seconds: z.number().optional().describe("How long to wait to be let in. Default 180, max 240") }, R.roomJoin);
+
+tool("room_invite",
+  "ROOM CREATOR ONLY. Make an invite link to send to teammates. Anyone with the link can join (up to 'uses' people, until it expires), so keep it private. After sharing it, call room_wait.",
+  { uses: z.number().optional().describe("How many people may join with this link. Default 5"),
+    hours: z.number().optional().describe("Hours until the link expires. Default 48") }, R.roomInvite);
+
+tool("room_wait",
+  "ROOM CREATOR / LEAD. Let in teammates who used the invite link and wait until 'members' teammates (not counting you) have joined. Returns who joined. Call again if ready is false.",
+  { members: z.number().describe("How many teammates you expect, not counting yourself"),
+    wait_seconds: z.number().optional().describe("Default 120, max 240") }, R.roomWait);
+
+tool("room_invite_close", "ROOM CREATOR ONLY. Close all invite links for this room so nobody else can join with them.", {}, R.roomInviteClose);
 
 tool("room_status", "Show the room: lead, members, plan and every task with its status and owner.", {}, R.roomStatus);
 
@@ -66,6 +80,10 @@ tool("answer_question", "LEAD ONLY. Answer a worker's question (use question_id 
 tool("message_send", "Send a message to the room, or to one member.",
   { text: z.string(), to: z.string().optional().describe("GitHub username; omit for everyone") }, R.message);
 
-tool("inbox", "Read new room events for you: questions, submissions, answers, feedback, new tasks, messages.", {}, () => R.inbox());
+tool("inbox", "Read new room events for you: questions, submissions, answers, feedback, new tasks, messages.", {}, async () => {
+  const { room, ...out } = await R.inbox();
+  const let_in = await R.admitPending(R.getSession(), room || {}); // room creator: admit invite-link requests
+  return let_in.length ? { ...out, let_in } : out;
+});
 
 await server.connect(new StdioServerTransport());

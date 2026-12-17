@@ -29,6 +29,7 @@ async function connect(u) {
   };
 }
 const [alice, bob, carol] = await Promise.all(["alice", "bob", "carol"].map(connect));
+await alice("room_status").catch((e) => assert.match(e.message, /isn't in a room/));
 const log = (...a) => console.log("✓", ...a);
 
 const room = await alice("room_create", { project: "https://github.com/alice/hack", name: "hackathon", invite: ["bob", "carol"] });
@@ -86,6 +87,25 @@ const st = await carol("room_status");
 assert.deepEqual(st.members.sort(), ["alice", "bob", "carol"]);
 assert.equal(st.tasks.find((t) => t.id === t1.id).status, "done");
 log("room_status:", st.tasks.map((t) => `#${t.id} ${t.status} ${t.assignee || "-"}`).join(" | "));
+
+// ---- invite links: dave isn't invited by username; he joins with a link ----
+const dave = await connect("dave");
+const inv = await alice("room_invite", { uses: 1, hours: 1 });
+assert.match(inv.link, /^https:\/\/gist\.github\.com\//); log("invite link created:", inv.link);
+const waiting = await dave("room_join", { code: inv.link, wait_seconds: 0 });
+assert.equal(waiting.waiting, true); log("dave asked to join with the link and is waiting to be let in");
+const hookA = execFileSync("node", [path.join(root, "dist/hook.js")], { env: envFor("alice"), input: JSON.stringify({ hook_event_name: "PostToolUse", tool_name: "Bash" }) }).toString();
+assert.match(JSON.parse(hookA).hookSpecificOutput.additionalContext, /dave used your invite link/); log("alice's hook let dave in automatically");
+const dj = await dave("room_join", { code: inv.link, wait_seconds: 30 });
+assert.equal(dj.joined, true); assert.ok(dj.accepted_invites.includes("alice/hack")); log("dave accepted the invites and joined the room");
+const w = await alice("room_wait", { members: 3, wait_seconds: 0 });
+assert.equal(w.ready, true); assert.ok(w.joined.includes("dave")); log("room_wait: everyone joined →", w.joined.join(", "));
+const erin = await connect("erin");
+await erin("room_join", { code: inv.link, wait_seconds: 0 });
+await alice("inbox");
+await assert.rejects(erin("room_join", { code: inv.link, wait_seconds: 10 }), /used up/); log("used-up link refuses an extra person");
+assert.equal((await alice("room_invite_close")).closed, 1);
+await assert.rejects(erin("room_join", { code: inv.link, wait_seconds: 0 }), /doesn't work/); log("closed link no longer works");
 
 await bob("claim_lead");
 assert.equal((await alice("room_status")).lead, "bob"); log("lead can be handed over");

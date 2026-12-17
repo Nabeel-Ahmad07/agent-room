@@ -8,7 +8,7 @@ description: Work as a worker in an agent room - keep taking tasks from the lead
 A lead Claude on a teammate's computer hands out tasks. Your job is to keep taking tasks and finishing them, without needing your human. Work autonomously; don't stop to ask your human unless something is truly blocked.
 
 ## Setup
-1. Call `room_status`. If this folder isn't in a room, ask the user for the room code and call `room_join`.
+1. Call `room_status`. If this folder isn't in a room, ask the user for the invite link (or room code) and call `room_join`; if it says `waiting: true`, call it again with the same link until you're in.
 2. Make sure the project repo from `room_status` is cloned in this folder (`gh repo clone <project> .` if the folder is empty, or clone into a subfolder and work there). Read the plan in `room_status`.
 
 ## Loop (repeat until told to stop)
