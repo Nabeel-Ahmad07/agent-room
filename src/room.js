@@ -295,6 +295,7 @@ export async function roomInvite({ uses = 5, hours = 48 } = {}) {
     files: { "README.md": { content: readme }, [INVITE_FILE]: { content: JSON.stringify(info, null, 2) } },
   });
   m.invites = [...(m.invites || []), g.id];
+  saveSession({ ...getSession(), linkToShow: g.html_url }); // room_wait makes sure the human sees it before blocking
   await api("PATCH", `repos/${s.hq}/issues/${s.room}`, { body: setMeta(issue.body, m) });
   return {
     link: g.html_url, max_uses: uses, expires_at,
@@ -363,6 +364,13 @@ async function joinByInvite(gid, wait_seconds) {
 /** Creator/lead: let in people using invite links and wait until `members` teammates have joined. */
 export async function roomWait({ members = 1, wait_seconds = 120 } = {}) {
   const s = need();
+  if (s.linkToShow) {
+    // A wait can block for minutes; the human needs the link before that, or nobody can join.
+    const link = s.linkToShow;
+    saveSession({ ...s, linkToShow: undefined });
+    return { ready: false, waited: false, invite_link: link,
+      message: `Not waiting yet. First, in a normal message, give your human this invite link to send to their teammates: ${link} (they paste it into Claude Code with the agent-room plugin and say "join the agent room <link>"). Then call room_wait again.` };
+  }
   const until = Date.now() + Math.min(Number(wait_seconds) || 0, 240) * 1000;
   const admitted = [];
   let before = null;

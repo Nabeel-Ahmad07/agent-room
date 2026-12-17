@@ -21955,6 +21955,7 @@ async function roomInvite({ uses = 5, hours = 48 } = {}) {
     files: { "README.md": { content: readme }, [INVITE_FILE]: { content: JSON.stringify(info, null, 2) } }
   });
   m.invites = [...m.invites || [], g.id];
+  saveSession({ ...getSession(), linkToShow: g.html_url });
   await api("PATCH", `repos/${s.hq}/issues/${s.room}`, { body: setMeta(issue2.body, m) });
   return {
     link: g.html_url,
@@ -22023,6 +22024,16 @@ async function joinByInvite(gid, wait_seconds) {
 }
 async function roomWait({ members = 1, wait_seconds = 120 } = {}) {
   const s = need();
+  if (s.linkToShow) {
+    const link = s.linkToShow;
+    saveSession({ ...s, linkToShow: void 0 });
+    return {
+      ready: false,
+      waited: false,
+      invite_link: link,
+      message: `Not waiting yet. First, in a normal message, give your human this invite link to send to their teammates: ${link} (they paste it into Claude Code with the agent-room plugin and say "join the agent room <link>"). Then call room_wait again.`
+    };
+  }
   const until = Date.now() + Math.min(Number(wait_seconds) || 0, 240) * 1e3;
   const admitted = [];
   let before = null;
@@ -22459,7 +22470,7 @@ var icon_64_default = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAEAAAABACAY
 var server = new McpServer({
   name: "agent-room",
   title: "Agent Room",
-  version: "0.1.8",
+  version: "0.1.9",
   icons: [{ src: icon_64_default, mimeType: "image/png", sizes: ["64x64"] }]
 });
 var tool = (name, description, shape, fn) => server.tool(name, description, shape, async (args) => {

@@ -109,6 +109,8 @@ const hookA = execFileSync("node", [path.join(root, "dist/hook.js")], { env: env
 assert.match(JSON.parse(hookA).hookSpecificOutput.additionalContext, /dave used your invite link/); log("alice's hook let dave in automatically");
 const dj = await dave("room_join", { code: inv.link, wait_seconds: 30 });
 assert.equal(dj.joined, true); assert.ok(dj.accepted_invites.includes("alice/todo-app")); log("dave accepted the invites and joined the room");
+const first = await alice("room_wait", { members: 3, wait_seconds: 0 });
+assert.equal(first.waited, false); assert.equal(first.invite_link, inv.link); log("room_wait first makes Claude show the link before blocking");
 const w = await alice("room_wait", { members: 3, wait_seconds: 0 });
 assert.equal(w.ready, true); assert.ok(w.joined.includes("dave")); log("room_wait: everyone joined →", w.joined.join(", "));
 const erin = await connect("erin");
