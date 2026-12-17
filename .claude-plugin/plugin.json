@@ -1,7 +1,7 @@
 {
-  "name": "agent-room",
-  "displayName": "Agent Room",
-  "version": "0.1.11",
+  "name": "agentic-room",
+  "displayName": "Agentic Room",
+  "version": "0.2.0",
   "description": "Team up several people's Claude Code sessions: one lead plans and hands out tasks, workers build in parallel and push to one GitHub repo.",
   "author": {
     "name": "Nabeel Ahmad",
@@ -21,6 +21,6 @@
       "github.com"
     ]
   },
-  "repository": "https://github.com/Nabeel-Ahmad07/agent-room",
+  "repository": "https://github.com/Nabeel-Ahmad07/agentic-room",
   "icon": "./.claude-plugin/icon.png"
 }

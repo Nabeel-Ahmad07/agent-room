@@ -1,7 +1,7 @@
 // LIVE smoke test against real GitHub (uses your `gh` login). Not part of `npm test`.
 // Usage: node test/live-smoke.mjs <owner/test-repo> <workdir> [path/to/plugin/dist]
 // The test repo must already exist with at least one commit on main.
-// It creates a room (and agent-room-hq if missing), two tasks, and walks lead + worker
+// It creates a room (and agentic-room-hq if missing), two tasks, and walks lead + worker
 // through claim → ask/answer → submit → changes → resubmit → squash-merge → approve.
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
@@ -15,7 +15,7 @@ if (!repo || !work) { console.error("usage: node test/live-smoke.mjs <owner/repo
 const dist = path.resolve(distArg || path.join(import.meta.dirname, "..", "dist"));
 const dirs = { lead: path.join(work, "smoke-lead"), worker: path.join(work, "smoke-worker") };
 for (const d of Object.values(dirs)) fs.mkdirSync(d, { recursive: true });
-const env = (who) => ({ ...process.env, CLAUDE_PROJECT_DIR: dirs[who], AGENT_ROOM_HOOK_INTERVAL_MS: "0" });
+const env = (who) => ({ ...process.env, CLAUDE_PROJECT_DIR: dirs[who], AGENTIC_ROOM_HOOK_INTERVAL_MS: "0" });
 const log = (...a) => console.log("✓", ...a);
 const git = (cwd, ...a) => execFileSync("git", a, { cwd, stdio: ["ignore", "pipe", "pipe"] }).toString().trim();
 

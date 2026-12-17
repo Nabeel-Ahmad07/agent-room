@@ -2,7 +2,7 @@
 // user's existing GitHub login and never touch tokens ourselves.
 import { execFile } from "node:child_process";
 
-const GH = process.env.AGENT_ROOM_GH || "gh";
+const GH = process.env.AGENTIC_ROOM_GH || "gh";
 
 function run(args, input) {
   return new Promise((resolve, reject) => {

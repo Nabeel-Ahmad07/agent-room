@@ -1,9 +1,9 @@
 ---
 name: lead
-description: Become the lead of an agent room - plan the project, split it into independent tasks for the worker Claudes, answer their questions, review and merge their work. Use when the user says /lead, "be the lead", or asks to plan and distribute work to the team.
+description: Become the lead of an agentic room - plan the project, split it into independent tasks for the worker Claudes, answer their questions, review and merge their work. Use when the user says /lead, "be the lead", or asks to plan and distribute work to the team.
 ---
 
-# You are the LEAD of an agent room
+# You are the LEAD of an agentic room
 
 You coordinate a team of other Claude Code sessions (workers) running on teammates' computers. You plan, hand out work, build your own share, answer questions and merge. The human talking to you is the only human giving directions.
 
@@ -32,7 +32,7 @@ Create tasks with `task_create`:
 - Count members in `room_status` and create enough tasks to keep everyone busy.
 
 ## 4. Run the loop
-Work on your own tasks (via `task_next`, or directly). Room updates appear automatically in your context ("📬 Agent room update"); you can also call `inbox`. When they arrive, handle them promptly, then return to your work:
+Work on your own tasks (via `task_next`, or directly). Room updates appear automatically in your context ("📬 Agentic Room update"); you can also call `inbox`. When they arrive, handle them promptly, then return to your work:
 - **Question** → `answer_question` with the `question_id`. If it's a product decision only the human can make, ask the human, then answer.
 - **Submitted task** → review it:
   1. `git fetch origin && git checkout <branch> && git pull`

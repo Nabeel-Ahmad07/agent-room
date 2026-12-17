@@ -1,5 +1,5 @@
 // Room logic. All room state lives in a private GitHub repo
-// ("agent-room-hq") on the room creator's account:
+// ("agentic-room-hq") on the room creator's account:
 //   room          = one issue labelled `room`
 //   tasks         = issues labelled `task` + `room-<n>` + `status:<x>`
 //   events/chat   = comments carrying a hidden JSON tag
@@ -10,12 +10,12 @@ import os from "node:os";
 import path from "node:path";
 import { api, apiOrNull, whoami } from "./gh.js";
 
-export const HQ_NAME = "agent-room-hq";
+export const HQ_NAME = "agentic-room-hq";
 const STATUSES = ["open", "in-progress", "review", "changes", "done"];
 const STATUS_COLORS = { open: "0e8a16", "in-progress": "fbca04", review: "1d76db", changes: "d93f0b", done: "5319e7" };
 
 // ---------- local session (per project folder) ----------
-const HOME = process.env.AGENT_ROOM_HOME || path.join(os.homedir(), ".agent-room");
+const HOME = process.env.AGENTIC_ROOM_HOME || path.join(os.homedir(), ".agentic-room");
 const SESS_FILE = path.join(HOME, "sessions.json");
 export const projectDir = () => {
   const p = path.resolve(process.env.CLAUDE_PROJECT_DIR || process.cwd());
@@ -37,10 +37,10 @@ function need() {
 }
 
 // ---------- tagged comments ----------
-const TAG = /<!-- agent-room (\{.*?\}) -->/s;
+const TAG = /<!-- agentic-room (\{.*?\}) -->/s;
 export const meta = (text) => { const m = TAG.exec(text || ""); try { return m ? JSON.parse(m[1]) : null; } catch { return null; } };
-const tag = (obj, human) => `${human}\n\n<!-- agent-room ${JSON.stringify(obj)} -->`;
-const setMeta = (body, obj) => (TAG.test(body) ? body.replace(TAG, `<!-- agent-room ${JSON.stringify(obj)} -->`) : tag(obj, body));
+const tag = (obj, human) => `${human}\n\n<!-- agentic-room ${JSON.stringify(obj)} -->`;
+const setMeta = (body, obj) => (TAG.test(body) ? body.replace(TAG, `<!-- agentic-room ${JSON.stringify(obj)} -->`) : tag(obj, body));
 
 async function comment(s, issue, obj, human) {
   return api("POST", `repos/${s.hq}/issues/${issue}/comments`, { body: tag({ room: s.room, ...(s.sid ? { sid: s.sid } : {}), ...obj }, human) });
@@ -64,7 +64,7 @@ async function ensureHq(me) {
   if (!(await apiOrNull("GET", `repos/${hq}`))) {
     await api("POST", "user/repos", {
       name: HQ_NAME, private: true, has_issues: true, auto_init: true,
-      description: "Private coordination space for agent-room (tasks, questions, status). Managed automatically.",
+      description: "Private coordination space for agentic-room (tasks, questions, status). Managed automatically.",
     });
   }
   for (const st of STATUSES) await ensureLabel(hq, `status:${st}`, STATUS_COLORS[st]);
@@ -90,7 +90,7 @@ function parseRepo(s) {
 }
 export function parseCode(code) {
   const m = String(code).trim().match(/^([\w.-]+)(?:\/([\w.-]+))?#(\d+)$/);
-  if (!m) throw new Error(`"${code}" isn't a room code. Codes look like  owner#7  or  owner/agent-room-hq#7.`);
+  if (!m) throw new Error(`"${code}" isn't a room code. Codes look like  owner#7  or  owner/agentic-room-hq#7.`);
   return { hq: `${m[1]}/${m[2] || HQ_NAME}`, room: Number(m[3]) };
 }
 const codeOf = (s) => (s.hq.endsWith(`/${HQ_NAME}`) ? `${s.hq.split("/")[0]}#${s.room}` : `${s.hq}#${s.room}`);
@@ -103,7 +103,7 @@ export async function roomCreate({ project, name, invite: users = [] } = {}) {
   const issue = await api("POST", `repos/${hq}/issues`, {
     title: `Room: ${name || projectRepo || "new project"}`,
     body: tag({ kind: "room", project: projectRepo, lead: me, created_by: me },
-      `Agent room${projectRepo ? ` for **${projectRepo}**` : ""}. Managed by agent-room; tasks are issues labelled with this room.`),
+      `Agentic Room${projectRepo ? ` for **${projectRepo}**` : ""}. Managed by agentic-room; tasks are issues labelled with this room.`),
     labels: ["room"],
   });
   await ensureLabel(hq, `room-${issue.number}`, "bfdadc");
@@ -141,7 +141,7 @@ async function joinByCode(code) {
   const issue = project0 || (await apiOrNull("GET", `repos/${hq}/issues/${room}`));
   if (!issue) throw new Error(`Can't see room ${code}. Ask the room creator to invite your GitHub username (${me}).`);
   const m = meta(issue.body);
-  if (!m || m.kind !== "room") throw new Error(`${code} is not an agent room.`);
+  if (!m || m.kind !== "room") throw new Error(`${code} is not an agentic room.`);
   if (m.project) await acceptFor(m.project);
   const s = { hq, room, me, project: m.project, sid: crypto.randomUUID().slice(0, 8) };
   saveSession(s);
@@ -156,8 +156,8 @@ async function joinByCode(code) {
 // GitHub user can comment on it. The joiner posts a "join_request" comment; the room creator's
 // Claude (room_wait, or the hook) invites that GitHub user to the HQ and project repos and replies
 // "admitted"; the joiner then accepts the invites and joins. Limited uses + expiry.
-const INVITE_FILE = "agent-room-invite.json";
-const PLUGIN_SOURCE = "Nabeel-Ahmad07/agent-room";
+const INVITE_FILE = "agentic-room-invite.json";
+const PLUGIN_SOURCE = "Nabeel-Ahmad07/agentic-room";
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 export function parseInvite(text) {
   const m = String(text).match(/gist\.github(?:usercontent)?\.com\/(?:[\w-]+\/)?([0-9a-f]{20,})/i);
@@ -166,7 +166,7 @@ export function parseInvite(text) {
 async function readInvite(gid) {
   const g = await apiOrNull("GET", `gists/${gid}`);
   if (!g) return null;
-  try { const info = JSON.parse(g.files?.[INVITE_FILE]?.content || "{}"); return info.kind === "agent-room-invite" ? info : null; }
+  try { const info = JSON.parse(g.files?.[INVITE_FILE]?.content || "{}"); return info.kind === "agentic-room-invite" ? info : null; }
   catch { return null; }
 }
 const gistComments = (gid) => api("GET", `gists/${gid}/comments?per_page=100`);
@@ -279,30 +279,30 @@ export async function roomInvite({ uses = 5, hours = 48 } = {}) {
   const { issue, meta: m } = await roomInfo(s);
   uses = Math.max(1, Math.min(Number(uses) || 5, 50));
   const expires_at = new Date(Date.now() + Math.max(1, Math.min(Number(hours) || 48, 24 * 30)) * 3600e3).toISOString();
-  const info = { kind: "agent-room-invite", v: 1, code: codeOf(s), hq: s.hq, room: s.room, project: m.project, host: s.me, max_uses: uses, expires_at };
+  const info = { kind: "agentic-room-invite", v: 1, code: codeOf(s), hq: s.hq, room: s.room, project: m.project, host: s.me, max_uses: uses, expires_at };
   const readme = (link) => [
-    `# Agent Room invite`, ``,
+    `# Agentic Room invite`, ``,
     `**${s.me}** invited you to build ${m.project ? `**${m.project}**` : "a project"} together, each with your own Claude.`, ``,
     `## How to join (about 5 minutes, no technical knowledge needed)`, ``,
     `1. Open the **Claude** desktop app, go to **Code**, and start a new session in a **new, empty folder** (for example a folder called \`team-project\` in Documents).`,
     `2. Copy the whole message below, paste it into that session and send it. Your Claude does all the setup and tells you if it needs a click from you.`, ``,
     "```",
-    `Please set me up to join my teammate's agent room. I'm not technical: do everything yourself and only ask me for things you can't do (like clicking Authorize in the browser), one simple step at a time.`,
+    `Please set me up to join my teammate's agentic room. I'm not technical: do everything yourself and only ask me for things you can't do (like clicking Authorize in the browser), one simple step at a time.`,
     ``,
     `My invite link: ${link || "(this page's link)"}`,
     ``,
     `1. Make sure Node.js 18+, Git and the GitHub CLI (gh) are installed; install what's missing yourself (Windows: winget install -e --accept-source-agreements --accept-package-agreements OpenJS.NodeJS.LTS, Git.Git, GitHub.cli; Mac: Homebrew or the official installers). If a new program isn't found yet, use its full install path instead of asking me to restart.`,
     `2. If gh auth status says I'm not signed in, run gh auth login --hostname github.com --git-protocol https --web where I can see it, tell me the code to paste in the browser, then run gh auth setup-git. If I have no GitHub account, walk me through making one.`,
-    `3. Install the plugin: claude plugin marketplace add ${PLUGIN_SOURCE} and claude plugin install agent-room@agent-room (if "claude" isn't found, use npx -y @anthropic-ai/claude-code instead of claude).`,
-    `4. If you don't have the agent-room tools yet (like room_join), tell me: "Close and reopen the Claude app, open this same folder again, and say: join the agent room ${link || "<link>"}". Then stop.`,
+    `3. Install the plugin: claude plugin marketplace add ${PLUGIN_SOURCE} and claude plugin install agentic-room@agentic-room (if "claude" isn't found, use npx -y @anthropic-ai/claude-code instead of claude).`,
+    `4. If you don't have the agentic-room tools yet (like room_join), tell me: "Close and reopen the Claude app, open this same folder again, and say: join the agentic room ${link || "<link>"}". Then stop.`,
     `5. Otherwise join with room_join and that link. If it says you're waiting to be let in, try again every minute (up to 15 minutes); if it still hasn't worked, tell me to message my teammate.`,
-    `6. Once in, say hello to the room and work as a worker (/agent-room:worker). Tell me in plain words when each step is done and when I'm in.`,
+    `6. Once in, say hello to the room and work as a worker (/agentic-room:worker). Tell me in plain words when each step is done and when I'm in.`,
     "```", ``,
-    `Already have the agent-room plugin? Just open Claude Code in an empty folder and say: **join the agent room ${link || "<this page's link>"}**`, ``,
+    `Already have the agentic-room plugin? Just open Claude Code in an empty folder and say: **join the agentic room ${link || "<this page's link>"}**`, ``,
     `Keep this link private: anyone with it can join (${uses === 1 ? "1 person" : `up to ${uses} people`}, until ${expires_at.slice(0, 16).replace("T", " ")} UTC).`,
   ].join("\n");
   const g = await api("POST", "gists", {
-    description: `Agent Room invite from ${s.me}`, public: false,
+    description: `Agentic Room invite from ${s.me}`, public: false,
     files: { "README.md": { content: readme() }, [INVITE_FILE]: { content: JSON.stringify(info, null, 2) } },
   });
   try { await api("PATCH", `gists/${g.id}`, { files: { "README.md": { content: readme(g.html_url) } } }); } catch {} // put the link into the copy-paste message
@@ -348,7 +348,7 @@ export async function admitPending(s, m) {
 async function joinByInvite(gid, wait_seconds) {
   const me = await whoami();
   const info = await readInvite(gid);
-  if (!info) throw new Error("This invite link doesn't work: it was closed, mistyped, or isn't an agent room invite. Ask for a new link.");
+  if (!info) throw new Error("This invite link doesn't work: it was closed, mistyped, or isn't an agentic room invite. Ask for a new link.");
   const roomVisible = async () => !!(await apiOrNull("GET", `repos/${info.hq}/issues/${info.room}`));
   const hqInvitePending = async () => ((await apiOrNull("GET", "user/repository_invitations?per_page=100")) || [])
     .some((i) => i.repository?.full_name?.toLowerCase() === info.hq.toLowerCase());
@@ -513,7 +513,7 @@ async function roomInfo(s) {
 function roomGone(s) {
   const cur = getSession();
   if (cur && cur.hq === s.hq && cur.room === s.room) saveSession(null);
-  const e = new Error(`The agent room ${codeOf(s)} has ended (or you no longer have access to it), so this folder has left it. Your code and the project repo are still yours. To work in a new room, join with a new invite link.`);
+  const e = new Error(`The agentic room ${codeOf(s)} has ended (or you no longer have access to it), so this folder has left it. Your code and the project repo are still yours. To work in a new room, join with a new invite link.`);
   e.code = "ROOM_ENDED";
   throw e;
 }

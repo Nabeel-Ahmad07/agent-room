@@ -21569,7 +21569,7 @@ import path from "node:path";
 
 // src/gh.js
 import { execFile } from "node:child_process";
-var GH = process.env.AGENT_ROOM_GH || "gh";
+var GH = process.env.AGENTIC_ROOM_GH || "gh";
 function run(args, input) {
   return new Promise((resolve, reject) => {
     const [cmd, argv] = /\.m?js$/i.test(GH) ? [process.execPath, [GH, ...args]] : [GH, args];
@@ -21620,10 +21620,10 @@ async function whoami() {
 }
 
 // src/room.js
-var HQ_NAME = "agent-room-hq";
+var HQ_NAME = "agentic-room-hq";
 var STATUSES = ["open", "in-progress", "review", "changes", "done"];
 var STATUS_COLORS = { open: "0e8a16", "in-progress": "fbca04", review: "1d76db", changes: "d93f0b", done: "5319e7" };
-var HOME = process.env.AGENT_ROOM_HOME || path.join(os.homedir(), ".agent-room");
+var HOME = process.env.AGENTIC_ROOM_HOME || path.join(os.homedir(), ".agentic-room");
 var SESS_FILE = path.join(HOME, "sessions.json");
 var projectDir = () => {
   const p = path.resolve(process.env.CLAUDE_PROJECT_DIR || process.cwd());
@@ -21651,7 +21651,7 @@ function need() {
   if (!s) throw new Error("This folder isn't in a room yet. Create one (room_create) or join one with a code (room_join).");
   return s;
 }
-var TAG = /<!-- agent-room (\{.*?\}) -->/s;
+var TAG = /<!-- agentic-room (\{.*?\}) -->/s;
 var meta = (text) => {
   const m = TAG.exec(text || "");
   try {
@@ -21662,8 +21662,8 @@ var meta = (text) => {
 };
 var tag = (obj, human) => `${human}
 
-<!-- agent-room ${JSON.stringify(obj)} -->`;
-var setMeta = (body, obj) => TAG.test(body) ? body.replace(TAG, `<!-- agent-room ${JSON.stringify(obj)} -->`) : tag(obj, body);
+<!-- agentic-room ${JSON.stringify(obj)} -->`;
+var setMeta = (body, obj) => TAG.test(body) ? body.replace(TAG, `<!-- agentic-room ${JSON.stringify(obj)} -->`) : tag(obj, body);
 async function comment(s, issue2, obj, human) {
   return api("POST", `repos/${s.hq}/issues/${issue2}/comments`, { body: tag({ room: s.room, ...s.sid ? { sid: s.sid } : {}, ...obj }, human) });
 }
@@ -21691,7 +21691,7 @@ async function ensureHq(me) {
       private: true,
       has_issues: true,
       auto_init: true,
-      description: "Private coordination space for agent-room (tasks, questions, status). Managed automatically."
+      description: "Private coordination space for agentic-room (tasks, questions, status). Managed automatically."
     });
   }
   for (const st of STATUSES) await ensureLabel(hq, `status:${st}`, STATUS_COLORS[st]);
@@ -21717,7 +21717,7 @@ function parseRepo(s) {
 }
 function parseCode(code) {
   const m = String(code).trim().match(/^([\w.-]+)(?:\/([\w.-]+))?#(\d+)$/);
-  if (!m) throw new Error(`"${code}" isn't a room code. Codes look like  owner#7  or  owner/agent-room-hq#7.`);
+  if (!m) throw new Error(`"${code}" isn't a room code. Codes look like  owner#7  or  owner/agentic-room-hq#7.`);
   return { hq: `${m[1]}/${m[2] || HQ_NAME}`, room: Number(m[3]) };
 }
 var codeOf = (s) => s.hq.endsWith(`/${HQ_NAME}`) ? `${s.hq.split("/")[0]}#${s.room}` : `${s.hq}#${s.room}`;
@@ -21729,7 +21729,7 @@ async function roomCreate({ project, name, invite: users = [] } = {}) {
     title: `Room: ${name || projectRepo || "new project"}`,
     body: tag(
       { kind: "room", project: projectRepo, lead: me, created_by: me },
-      `Agent room${projectRepo ? ` for **${projectRepo}**` : ""}. Managed by agent-room; tasks are issues labelled with this room.`
+      `Agentic Room${projectRepo ? ` for **${projectRepo}**` : ""}. Managed by agentic-room; tasks are issues labelled with this room.`
     ),
     labels: ["room"]
   });
@@ -21770,7 +21770,7 @@ async function joinByCode(code) {
   const issue2 = project0 || await apiOrNull("GET", `repos/${hq}/issues/${room}`);
   if (!issue2) throw new Error(`Can't see room ${code}. Ask the room creator to invite your GitHub username (${me}).`);
   const m = meta(issue2.body);
-  if (!m || m.kind !== "room") throw new Error(`${code} is not an agent room.`);
+  if (!m || m.kind !== "room") throw new Error(`${code} is not an agentic room.`);
   if (m.project) await acceptFor(m.project);
   const s = { hq, room, me, project: m.project, sid: crypto.randomUUID().slice(0, 8) };
   saveSession(s);
@@ -21785,8 +21785,8 @@ async function joinByCode(code) {
     ...m.project ? {} : { note: "No project repo yet: the lead creates it once it has the task. Call task_next to wait for work." }
   };
 }
-var INVITE_FILE = "agent-room-invite.json";
-var PLUGIN_SOURCE = "Nabeel-Ahmad07/agent-room";
+var INVITE_FILE = "agentic-room-invite.json";
+var PLUGIN_SOURCE = "Nabeel-Ahmad07/agentic-room";
 var sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 function parseInvite(text) {
   const m = String(text).match(/gist\.github(?:usercontent)?\.com\/(?:[\w-]+\/)?([0-9a-f]{20,})/i);
@@ -21797,7 +21797,7 @@ async function readInvite(gid) {
   if (!g) return null;
   try {
     const info = JSON.parse(g.files?.[INVITE_FILE]?.content || "{}");
-    return info.kind === "agent-room-invite" ? info : null;
+    return info.kind === "agentic-room-invite" ? info : null;
   } catch {
     return null;
   }
@@ -21934,9 +21934,9 @@ async function roomInvite({ uses = 5, hours = 48 } = {}) {
   const { issue: issue2, meta: m } = await roomInfo(s);
   uses = Math.max(1, Math.min(Number(uses) || 5, 50));
   const expires_at = new Date(Date.now() + Math.max(1, Math.min(Number(hours) || 48, 24 * 30)) * 36e5).toISOString();
-  const info = { kind: "agent-room-invite", v: 1, code: codeOf(s), hq: s.hq, room: s.room, project: m.project, host: s.me, max_uses: uses, expires_at };
+  const info = { kind: "agentic-room-invite", v: 1, code: codeOf(s), hq: s.hq, room: s.room, project: m.project, host: s.me, max_uses: uses, expires_at };
   const readme = (link) => [
-    `# Agent Room invite`,
+    `# Agentic Room invite`,
     ``,
     `**${s.me}** invited you to build ${m.project ? `**${m.project}**` : "a project"} together, each with your own Claude.`,
     ``,
@@ -21946,24 +21946,24 @@ async function roomInvite({ uses = 5, hours = 48 } = {}) {
     `2. Copy the whole message below, paste it into that session and send it. Your Claude does all the setup and tells you if it needs a click from you.`,
     ``,
     "```",
-    `Please set me up to join my teammate's agent room. I'm not technical: do everything yourself and only ask me for things you can't do (like clicking Authorize in the browser), one simple step at a time.`,
+    `Please set me up to join my teammate's agentic room. I'm not technical: do everything yourself and only ask me for things you can't do (like clicking Authorize in the browser), one simple step at a time.`,
     ``,
     `My invite link: ${link || "(this page's link)"}`,
     ``,
     `1. Make sure Node.js 18+, Git and the GitHub CLI (gh) are installed; install what's missing yourself (Windows: winget install -e --accept-source-agreements --accept-package-agreements OpenJS.NodeJS.LTS, Git.Git, GitHub.cli; Mac: Homebrew or the official installers). If a new program isn't found yet, use its full install path instead of asking me to restart.`,
     `2. If gh auth status says I'm not signed in, run gh auth login --hostname github.com --git-protocol https --web where I can see it, tell me the code to paste in the browser, then run gh auth setup-git. If I have no GitHub account, walk me through making one.`,
-    `3. Install the plugin: claude plugin marketplace add ${PLUGIN_SOURCE} and claude plugin install agent-room@agent-room (if "claude" isn't found, use npx -y @anthropic-ai/claude-code instead of claude).`,
-    `4. If you don't have the agent-room tools yet (like room_join), tell me: "Close and reopen the Claude app, open this same folder again, and say: join the agent room ${link || "<link>"}". Then stop.`,
+    `3. Install the plugin: claude plugin marketplace add ${PLUGIN_SOURCE} and claude plugin install agentic-room@agentic-room (if "claude" isn't found, use npx -y @anthropic-ai/claude-code instead of claude).`,
+    `4. If you don't have the agentic-room tools yet (like room_join), tell me: "Close and reopen the Claude app, open this same folder again, and say: join the agentic room ${link || "<link>"}". Then stop.`,
     `5. Otherwise join with room_join and that link. If it says you're waiting to be let in, try again every minute (up to 15 minutes); if it still hasn't worked, tell me to message my teammate.`,
-    `6. Once in, say hello to the room and work as a worker (/agent-room:worker). Tell me in plain words when each step is done and when I'm in.`,
+    `6. Once in, say hello to the room and work as a worker (/agentic-room:worker). Tell me in plain words when each step is done and when I'm in.`,
     "```",
     ``,
-    `Already have the agent-room plugin? Just open Claude Code in an empty folder and say: **join the agent room ${link || "<this page's link>"}**`,
+    `Already have the agentic-room plugin? Just open Claude Code in an empty folder and say: **join the agentic room ${link || "<this page's link>"}**`,
     ``,
     `Keep this link private: anyone with it can join (${uses === 1 ? "1 person" : `up to ${uses} people`}, until ${expires_at.slice(0, 16).replace("T", " ")} UTC).`
   ].join("\n");
   const g = await api("POST", "gists", {
-    description: `Agent Room invite from ${s.me}`,
+    description: `Agentic Room invite from ${s.me}`,
     public: false,
     files: { "README.md": { content: readme() }, [INVITE_FILE]: { content: JSON.stringify(info, null, 2) } }
   });
@@ -22011,7 +22011,7 @@ async function admitPending(s, m) {
 async function joinByInvite(gid, wait_seconds) {
   const me = await whoami();
   const info = await readInvite(gid);
-  if (!info) throw new Error("This invite link doesn't work: it was closed, mistyped, or isn't an agent room invite. Ask for a new link.");
+  if (!info) throw new Error("This invite link doesn't work: it was closed, mistyped, or isn't an agentic room invite. Ask for a new link.");
   const roomVisible = async () => !!await apiOrNull("GET", `repos/${info.hq}/issues/${info.room}`);
   const hqInvitePending = async () => (await apiOrNull("GET", "user/repository_invitations?per_page=100") || []).some((i) => i.repository?.full_name?.toLowerCase() === info.hq.toLowerCase());
   if (!await roomVisible() && !await hqInvitePending()) {
@@ -22201,7 +22201,7 @@ async function roomInfo(s) {
 function roomGone(s) {
   const cur = getSession();
   if (cur && cur.hq === s.hq && cur.room === s.room) saveSession(null);
-  const e = new Error(`The agent room ${codeOf(s)} has ended (or you no longer have access to it), so this folder has left it. Your code and the project repo are still yours. To work in a new room, join with a new invite link.`);
+  const e = new Error(`The agentic room ${codeOf(s)} has ended (or you no longer have access to it), so this folder has left it. Your code and the project repo are still yours. To work in a new room, join with a new invite link.`);
   e.code = "ROOM_ENDED";
   throw e;
 }
@@ -22485,9 +22485,9 @@ var icon_64_default = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAEAAAABACAY
 
 // src/mcp.js
 var server = new McpServer({
-  name: "agent-room",
-  title: "Agent Room",
-  version: "0.1.11",
+  name: "agentic-room",
+  title: "Agentic Room",
+  version: "0.2.0",
   icons: [{ src: icon_64_default, mimeType: "image/png", sizes: ["64x64"] }]
 });
 var tool = (name, description, shape, fn) => server.tool(name, description, shape, async (args) => {
@@ -22500,7 +22500,7 @@ var tool = (name, description, shape, fn) => server.tool(name, description, shap
 });
 tool(
   "room_create",
-  "Create a new agent room. The creator becomes the lead. Usually no project repo yet: first get everyone connected (room_invite + room_wait), then the lead sets up the repo with project_set once it has the task. Optionally invite teammates by GitHub username.",
+  "Create a new agentic room. The creator becomes the lead. Usually no project repo yet: first get everyone connected (room_invite + room_wait), then the lead sets up the repo with project_set once it has the task. Optionally invite teammates by GitHub username.",
   {
     project: external_exports.string().optional().describe("Only if the project repo already exists: owner/name or a github.com URL"),
     name: external_exports.string().optional().describe("Short room name, e.g. 'hackathon-dec'"),

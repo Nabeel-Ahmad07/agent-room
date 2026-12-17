@@ -8,16 +8,16 @@ import os from "node:os";
 import path from "node:path";
 import * as R from "./room.js";
 
-const THROTTLE_MS = Number(process.env.AGENT_ROOM_HOOK_INTERVAL_MS || 20000);
+const THROTTLE_MS = Number(process.env.AGENTIC_ROOM_HOOK_INTERVAL_MS || 20000);
 
 async function main() {
   let input = {};
   try { input = JSON.parse(fs.readFileSync(0, "utf8") || "{}"); } catch {}
   if (input.cwd && !process.env.CLAUDE_PROJECT_DIR) process.env.CLAUDE_PROJECT_DIR = input.cwd;
-  if (String(input.tool_name || "").includes("agent-room")) return; // our own tools already report
+  if (String(input.tool_name || "").includes("agentic-room")) return; // our own tools already report
   if (!R.getSession()) return;
 
-  const stamp = path.join(process.env.AGENT_ROOM_HOME || path.join(os.homedir(), ".agent-room"),
+  const stamp = path.join(process.env.AGENTIC_ROOM_HOME || path.join(os.homedir(), ".agentic-room"),
     `hook-${crypto.createHash("sha1").update(R.projectDir()).digest("hex").slice(0, 16)}`);
   try { if (Date.now() - fs.statSync(stamp).mtimeMs < THROTTLE_MS) return; } catch {}
   fs.mkdirSync(path.dirname(stamp), { recursive: true });
@@ -28,7 +28,7 @@ async function main() {
   catch (e) {
     if (e.code !== "ROOM_ENDED") throw e;
     process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: input.hook_event_name || "PostToolUse",
-      additionalContext: `📬 Agent room update:\n- [ended] ${e.message}\n\nTell your human in one line; stop taking room tasks.` } }));
+      additionalContext: `📬 Agentic Room update:\n- [ended] ${e.message}\n\nTell your human in one line; stop taking room tasks.` } }));
     return;
   }
   const { events, you_are_lead, room } = got;
@@ -46,7 +46,7 @@ async function main() {
   process.stdout.write(JSON.stringify({
     hookSpecificOutput: {
       hookEventName: input.hook_event_name || "PostToolUse",
-      additionalContext: `📬 Agent room update:\n${lines.join("\n")}\n\n${guidance}`,
+      additionalContext: `📬 Agentic Room update:\n${lines.join("\n")}\n\n${guidance}`,
     },
   }));
 }

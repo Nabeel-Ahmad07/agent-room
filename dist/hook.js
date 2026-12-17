@@ -13,7 +13,7 @@ import path from "node:path";
 
 // src/gh.js
 import { execFile } from "node:child_process";
-var GH = process.env.AGENT_ROOM_GH || "gh";
+var GH = process.env.AGENTIC_ROOM_GH || "gh";
 function run(args, input) {
   return new Promise((resolve, reject) => {
     const [cmd, argv] = /\.m?js$/i.test(GH) ? [process.execPath, [GH, ...args]] : [GH, args];
@@ -60,8 +60,8 @@ async function apiOrNull(method, path3, body) {
 }
 
 // src/room.js
-var HQ_NAME = "agent-room-hq";
-var HOME = process.env.AGENT_ROOM_HOME || path.join(os.homedir(), ".agent-room");
+var HQ_NAME = "agentic-room-hq";
+var HOME = process.env.AGENTIC_ROOM_HOME || path.join(os.homedir(), ".agentic-room");
 var SESS_FILE = path.join(HOME, "sessions.json");
 var projectDir = () => {
   const p = path.resolve(process.env.CLAUDE_PROJECT_DIR || process.cwd());
@@ -89,7 +89,7 @@ function need() {
   if (!s) throw new Error("This folder isn't in a room yet. Create one (room_create) or join one with a code (room_join).");
   return s;
 }
-var TAG = /<!-- agent-room (\{.*?\}) -->/s;
+var TAG = /<!-- agentic-room (\{.*?\}) -->/s;
 var meta = (text) => {
   const m = TAG.exec(text || "");
   try {
@@ -100,7 +100,7 @@ var meta = (text) => {
 };
 var tag = (obj, human) => `${human}
 
-<!-- agent-room ${JSON.stringify(obj)} -->`;
+<!-- agentic-room ${JSON.stringify(obj)} -->`;
 async function comment(s, issue, obj, human) {
   return api("POST", `repos/${s.hq}/issues/${issue}/comments`, { body: tag({ room: s.room, ...s.sid ? { sid: s.sid } : {}, ...obj }, human) });
 }
@@ -125,13 +125,13 @@ async function invite(repo, user) {
   }
 }
 var codeOf = (s) => s.hq.endsWith(`/${HQ_NAME}`) ? `${s.hq.split("/")[0]}#${s.room}` : `${s.hq}#${s.room}`;
-var INVITE_FILE = "agent-room-invite.json";
+var INVITE_FILE = "agentic-room-invite.json";
 async function readInvite(gid) {
   const g = await apiOrNull("GET", `gists/${gid}`);
   if (!g) return null;
   try {
     const info = JSON.parse(g.files?.[INVITE_FILE]?.content || "{}");
-    return info.kind === "agent-room-invite" ? info : null;
+    return info.kind === "agentic-room-invite" ? info : null;
   } catch {
     return null;
   }
@@ -237,7 +237,7 @@ async function roomInfo(s) {
 function roomGone(s) {
   const cur = getSession();
   if (cur && cur.hq === s.hq && cur.room === s.room) saveSession(null);
-  const e = new Error(`The agent room ${codeOf(s)} has ended (or you no longer have access to it), so this folder has left it. Your code and the project repo are still yours. To work in a new room, join with a new invite link.`);
+  const e = new Error(`The agentic room ${codeOf(s)} has ended (or you no longer have access to it), so this folder has left it. Your code and the project repo are still yours. To work in a new room, join with a new invite link.`);
   e.code = "ROOM_ENDED";
   throw e;
 }
@@ -281,7 +281,7 @@ async function inbox({ peek = false } = {}) {
 }
 
 // src/hook.js
-var THROTTLE_MS = Number(process.env.AGENT_ROOM_HOOK_INTERVAL_MS || 2e4);
+var THROTTLE_MS = Number(process.env.AGENTIC_ROOM_HOOK_INTERVAL_MS || 2e4);
 async function main() {
   let input = {};
   try {
@@ -289,10 +289,10 @@ async function main() {
   } catch {
   }
   if (input.cwd && !process.env.CLAUDE_PROJECT_DIR) process.env.CLAUDE_PROJECT_DIR = input.cwd;
-  if (String(input.tool_name || "").includes("agent-room")) return;
+  if (String(input.tool_name || "").includes("agentic-room")) return;
   if (!getSession()) return;
   const stamp = path2.join(
-    process.env.AGENT_ROOM_HOME || path2.join(os2.homedir(), ".agent-room"),
+    process.env.AGENTIC_ROOM_HOME || path2.join(os2.homedir(), ".agentic-room"),
     `hook-${crypto.createHash("sha1").update(projectDir()).digest("hex").slice(0, 16)}`
   );
   try {
@@ -308,7 +308,7 @@ async function main() {
     if (e.code !== "ROOM_ENDED") throw e;
     process.stdout.write(JSON.stringify({ hookSpecificOutput: {
       hookEventName: input.hook_event_name || "PostToolUse",
-      additionalContext: `\u{1F4EC} Agent room update:
+      additionalContext: `\u{1F4EC} Agentic Room update:
 - [ended] ${e.message}
 
 Tell your human in one line; stop taking room tasks.`
@@ -332,7 +332,7 @@ Tell your human in one line; stop taking room tasks.`
   process.stdout.write(JSON.stringify({
     hookSpecificOutput: {
       hookEventName: input.hook_event_name || "PostToolUse",
-      additionalContext: `\u{1F4EC} Agent room update:
+      additionalContext: `\u{1F4EC} Agentic Room update:
 ${lines.join("\n")}
 
 ${guidance}`

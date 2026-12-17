@@ -5,7 +5,7 @@ import * as R from "./room.js";
 import icon from "../assets/icon-64.png"; // bundled as a data: URL by esbuild
 
 const server = new McpServer({
-  name: "agent-room", title: "Agent Room", version: "0.1.11",
+  name: "agentic-room", title: "Agentic Room", version: "0.2.0",
   icons: [{ src: icon, mimeType: "image/png", sizes: ["64x64"] }],
 });
 
@@ -20,7 +20,7 @@ const tool = (name, description, shape, fn) =>
   });
 
 tool("room_create",
-  "Create a new agent room. The creator becomes the lead. Usually no project repo yet: first get everyone connected (room_invite + room_wait), then the lead sets up the repo with project_set once it has the task. Optionally invite teammates by GitHub username.",
+  "Create a new agentic room. The creator becomes the lead. Usually no project repo yet: first get everyone connected (room_invite + room_wait), then the lead sets up the repo with project_set once it has the task. Optionally invite teammates by GitHub username.",
   { project: z.string().optional().describe("Only if the project repo already exists: owner/name or a github.com URL"),
     name: z.string().optional().describe("Short room name, e.g. 'hackathon-dec'"),
     invite: z.array(z.string()).optional().describe("Teammates' GitHub usernames") },

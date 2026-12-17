@@ -1,4 +1,4 @@
-// Draws the Agent Room logo ("Orbit", Midnight + mint) as a PNG. Source design: assets/logo.svg.
+// Draws the Agentic Room logo ("Orbit", Midnight + mint) as a PNG. Source design: assets/logo.svg.
 // Usage: node assets/make-icon.cjs <out.png> <size>
 const zlib = require("zlib"), fs = require("fs");
 const [out, sizeArg] = process.argv.slice(2); const N = Number(sizeArg) || 512, SS = 4;

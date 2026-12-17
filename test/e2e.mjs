@@ -9,11 +9,11 @@ import path from "node:path";
 import assert from "node:assert/strict";
 
 const root = path.resolve(import.meta.dirname, "..");
-const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "agent-room-"));
+const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "agentic-room-"));
 const gh = path.join(root, "test/fake-gh.mjs");
 fs.chmodSync(gh, 0o755);
-const envFor = (u) => ({ ...process.env, AGENT_ROOM_GH: gh, FAKE_GH_STATE: path.join(tmp, "gh.json"), FAKE_GH_USER: u,
-  AGENT_ROOM_HOME: path.join(tmp, u), CLAUDE_PROJECT_DIR: path.join(tmp, u, "proj"), AGENT_ROOM_HOOK_INTERVAL_MS: "0" });
+const envFor = (u) => ({ ...process.env, AGENTIC_ROOM_GH: gh, FAKE_GH_STATE: path.join(tmp, "gh.json"), FAKE_GH_USER: u,
+  AGENTIC_ROOM_HOME: path.join(tmp, u), CLAUDE_PROJECT_DIR: path.join(tmp, u, "proj"), AGENTIC_ROOM_HOOK_INTERVAL_MS: "0" });
 
 // Seed the project repo, owned by alice.
 fs.writeFileSync(path.join(tmp, "gh.json"), JSON.stringify({ repos: { "alice/hack": { owner: "alice", collabs: [], labels: [], issues: [], comments: [] } }, invites: [], seq: 1000, t: 0 }));
@@ -38,7 +38,7 @@ assert.equal(room.code, "alice#1"); log("room created", room.code, JSON.stringif
 
 const jb = await bob("room_join", { code: room.code });
 const jc = await carol("room_join", { code: room.code });
-assert.equal(jb.lead, "alice"); assert.deepEqual(jc.accepted_invites, ["alice/agent-room-hq"]); assert.equal(jb.project, null);
+assert.equal(jb.lead, "alice"); assert.deepEqual(jc.accepted_invites, ["alice/agentic-room-hq"]); assert.equal(jb.project, null);
 log("bob & carol joined before any project repo exists");
 const early = await bob("task_next", { wait_seconds: 0 });
 assert.equal(early.task, null); assert.match(early.message, /hasn't been given the task/); log("worker waits: no project yet");
@@ -133,7 +133,7 @@ assert.ok(leadNews.events.some((e) => e.kind === "left" && /dave left/.test(e.te
 assert.ok(leadNews.events.some((e) => e.kind === "released" && e.task === t6.id)); log("lead was told dave left and the task is free");
 assert.deepEqual(leadNews.removed_from_hq, ["dave"]);
 const ghState = JSON.parse(fs.readFileSync(path.join(tmp, "gh.json"), "utf8"));
-assert.ok(!ghState.repos["alice/agent-room-hq"].collabs.includes("dave"));
+assert.ok(!ghState.repos["alice/agentic-room-hq"].collabs.includes("dave"));
 assert.ok(ghState.repos["alice/todo-app"].collabs.includes("dave")); log("dave was removed from the hq but kept the project repo");
 assert.ok(!(await alice("room_status")).members.includes("dave")); log("dave no longer listed as a member");
 assert.equal((await alice("inbox")).removed_from_hq, undefined); log("removal happens once");
@@ -159,9 +159,9 @@ const ended = await alice("room_end", { reason: "Hackathon is over." });
 assert.deepEqual(ended.removed_from_hq.sort(), ["bob", "carol"]);
 assert.ok(ended.closed_unfinished_tasks.length > 0);
 const gs = JSON.parse(fs.readFileSync(path.join(tmp, "gh.json"), "utf8"));
-assert.deepEqual(gs.repos["alice/agent-room-hq"].collabs, []);
+assert.deepEqual(gs.repos["alice/agentic-room-hq"].collabs, []);
 assert.ok(gs.repos["alice/todo-app"].collabs.includes("bob") && gs.repos["alice/todo-app"].collabs.includes("carol"));
-assert.ok(gs.repos["alice/agent-room-hq"].issues.every((i) => i.state === "closed"));
+assert.ok(gs.repos["alice/agentic-room-hq"].issues.every((i) => i.state === "closed"));
 assert.equal(Object.keys(gs.gists).length, 0); log("room ended: links closed, tasks closed, everyone off the hq, project kept");
 await assert.rejects(bob("inbox"), /has ended/);
 await assert.rejects(bob("room_status"), /isn't in a room/); log("members are told plainly and their folder leaves the room");
