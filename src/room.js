@@ -298,7 +298,7 @@ export async function roomInvite({ uses = 5, hours = 48 } = {}) {
   await api("PATCH", `repos/${s.hq}/issues/${s.room}`, { body: setMeta(issue.body, m) });
   return {
     link: g.html_url, max_uses: uses, expires_at,
-    next: "Send this link to your teammates. They paste it into their Claude Code (with the agent-room plugin) and say 'join the agent room <link>'. Then call room_wait to let them in and see when everyone has joined.",
+    next: "FIRST write the link to your human in a message (they need it now, to send to their teammates): they paste it into their Claude Code (with the agent-room plugin) and say 'join the agent room <link>'. Only after that message, call room_wait to let them in and see when everyone has joined.",
   };
 }
 

@@ -5,7 +5,7 @@ import * as R from "./room.js";
 import icon from "../assets/icon-64.png"; // bundled as a data: URL by esbuild
 
 const server = new McpServer({
-  name: "agent-room", title: "Agent Room", version: "0.1.7",
+  name: "agent-room", title: "Agent Room", version: "0.1.8",
   icons: [{ src: icon, mimeType: "image/png", sizes: ["64x64"] }],
 });
 
@@ -32,12 +32,12 @@ tool("room_join",
     wait_seconds: z.number().optional().describe("How long to wait to be let in. Default 180, max 240") }, R.roomJoin);
 
 tool("room_invite",
-  "ROOM CREATOR ONLY. Make an invite link to send to teammates. Anyone with the link can join (up to 'uses' people, until it expires), so keep it private. After sharing it, call room_wait.",
+  "ROOM CREATOR ONLY. Make an invite link to send to teammates. Anyone with the link can join (up to 'uses' people, until it expires), so keep it private. Write the link to your human in a message BEFORE calling room_wait, since room_wait can block for minutes.",
   { uses: z.number().optional().describe("How many people may join with this link. Default 5"),
     hours: z.number().optional().describe("Hours until the link expires. Default 48") }, R.roomInvite);
 
 tool("room_wait",
-  "ROOM CREATOR / LEAD. Let in teammates who used the invite link and wait until 'members' teammates (not counting you) have joined. Returns who joined. Call again if ready is false.",
+  "ROOM CREATOR / LEAD. Let in teammates who used the invite link and wait until 'members' teammates (not counting you) have joined. Returns who joined. Call again if ready is false. Your human must already have the invite link (write it to them first).",
   { members: z.number().describe("How many teammates you expect, not counting yourself"),
     wait_seconds: z.number().optional().describe("Default 120, max 240") }, R.roomWait);
 
