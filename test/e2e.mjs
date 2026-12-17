@@ -117,6 +117,28 @@ await assert.rejects(erin("room_join", { code: inv.link, wait_seconds: 10 }), /u
 assert.equal((await alice("room_invite_close")).closed, 1);
 await assert.rejects(erin("room_join", { code: inv.link, wait_seconds: 0 }), /doesn't work/); log("closed link no longer works");
 
+// ---- someone leaves mid-task: the task goes back on the board and the lead is told ----
+const t6 = await alice("task_create", { title: "Settings page", description: "user settings", files: ["src/settings/**"] });
+const dn = await dave("task_next", { wait_seconds: 0 });
+assert.equal(dn.task.id, t6.id); log(`dave took #${t6.id}`);
+const dl = await dave("room_leave");
+assert.deepEqual(dl.released.map((r) => r.task), [t6.id]); log(`dave left; #${t6.id} released automatically`);
+const leadNews = await alice("inbox");
+assert.ok(leadNews.events.some((e) => e.kind === "left" && /dave left/.test(e.text)));
+assert.ok(leadNews.events.some((e) => e.kind === "released" && e.task === t6.id)); log("lead was told dave left and the task is free");
+assert.equal((await alice("room_status")).tasks.find((x) => x.id === t6.id).status, "open");
+const carolTask = (await carol("room_status")).tasks.find((x) => x.assignee === "carol" && x.status === "in-progress");
+await carol("task_submit", { task: carolTask.id, branch: carolTask.branch, summary: "done" });
+const reclaim = await carol("task_next", { wait_seconds: 0 });
+assert.equal(reclaim.task.id, t6.id); log(`carol re-claimed #${t6.id} (old claim no longer blocks it)`);
+await assert.rejects(bob("task_release", { task: t6.id }), /Only the lead/);
+const handed = await alice("task_release", { task: t6.id, to: "bob", reason: "carol is busy" });
+assert.equal(handed.now, "bob");
+const st6 = (await bob("room_status")).tasks.find((x) => x.id === t6.id);
+assert.equal(st6.assignee, "bob"); assert.equal(st6.status, "open");
+assert.ok((await bob("inbox")).events.some((e) => e.kind === "reassigned" && e.task === t6.id));
+log(`lead handed #${t6.id} to bob; bob was told (he gets it after finishing his current task)`);
+
 await bob("claim_lead");
 assert.equal((await alice("room_status")).lead, "bob"); log("lead can be handed over");
 console.log("\nALL TESTS PASSED");

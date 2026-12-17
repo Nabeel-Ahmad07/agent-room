@@ -21997,10 +21997,43 @@ async function acceptProjectInvite(project) {
   }
   return ok;
 }
-function roomLeave() {
+async function roomLeave() {
   const s = getSession();
+  if (!s) return { left: null };
+  const released = [], problems = [];
+  try {
+    const { meta: rm } = await roomInfo(s);
+    for (const i of await listTaskIssues(s)) {
+      if (i.state !== "open" || statusOf(i) === "review") continue;
+      if (!i.assignees?.some((a) => a.login === s.me)) continue;
+      const claim = currentClaim(await allComments(s, i.number));
+      if (claim ? !isMyClaim(s, claim) : rm.lead === s.me) continue;
+      try {
+        released.push(await releaseTask(s, i.number, { reason: `${s.me} left the room`, who: s.me }));
+      } catch (e) {
+        problems.push(`#${i.number}: ${e.message}`);
+      }
+    }
+    await comment(
+      s,
+      s.room,
+      { kind: "left", user: s.me, released: released.map((r) => r.task) },
+      `${s.me} left the room.${released.length ? ` Unfinished tasks back on the board: ${released.map((r) => `#${r.task}`).join(", ")}.` : ""}`
+    );
+  } catch (e) {
+    problems.push(e.message);
+  }
   saveSession(null);
-  return { left: s ? codeOf(s) : null };
+  return { left: codeOf(s), released, ...problems.length ? { problems, note: "You've left, but some tasks couldn't be released; ask the lead to run task_release for them." } : {} };
+}
+async function taskRelease({ task, to, reason = "" }) {
+  const s = need();
+  const t = await api("GET", `repos/${s.hq}/issues/${task}`);
+  const holder = t.assignees?.[0]?.login;
+  const { meta: m } = await roomInfo(s);
+  if (m.lead !== s.me && holder !== s.me) throw new Error(`Only the lead (${m.lead}) or the person on this task (${holder || "nobody"}) can release it.`);
+  if (t.state === "closed") throw new Error(`Task #${task} is already done.`);
+  return { ok: true, ...await releaseTask(s, task, { to: to ? to.replace(/^@/, "") : null, reason, who: holder }) };
 }
 async function roomInfo(s) {
   const issue2 = await api("GET", `repos/${s.hq}/issues/${s.room}`);
@@ -22107,6 +22140,31 @@ async function roomStatus() {
     hq_url: `https://github.com/${s.hq}/issues?q=label%3Aroom-${s.room}`
   };
 }
+function currentClaim(comments) {
+  let lastRelease = -1;
+  comments.forEach((c, idx) => {
+    if (meta(c.body)?.kind === "released") lastRelease = idx;
+  });
+  return comments.slice(lastRelease + 1).find((c) => meta(c.body)?.kind === "claim") || null;
+}
+var isMyClaim = (s, c) => !!c && (meta(c.body)?.sid ? meta(c.body).sid === s.sid : c.user.login === s.me);
+async function releaseTask(s, n, { to = null, reason = "", who = null } = {}) {
+  const t = await api("GET", `repos/${s.hq}/issues/${n}`);
+  const holders = (t.assignees || []).map((a) => a.login);
+  who = who || holders[0] || null;
+  if (holders.length) await api("DELETE", `repos/${s.hq}/issues/${n}/assignees`, { assignees: holders });
+  if (to) await api("POST", `repos/${s.hq}/issues/${n}/assignees`, { assignees: [to] });
+  await setStatus(s, n, "open", t);
+  const why = reason ? ` (${reason})` : "";
+  await comment(s, n, { kind: "released", task: n, user: who, to }, to ? `Task handed to ${to}${why}.` : `Task released${who ? ` by ${who}` : ""}; it's free again${why}.`);
+  await comment(
+    s,
+    s.room,
+    { kind: to ? "reassigned" : "released", task: n, user: who, to, by: s.me },
+    to ? `#${n} "${t.title}" was handed to ${to}${why}.` : `#${n} "${t.title}" is free again (was ${who || "unassigned"})${why}. Any free worker can take it.`
+  );
+  return { task: n, title: t.title, was: who, now: to || "free" };
+}
 async function tryClaim(s) {
   const issues = await listTaskIssues(s);
   const closed = new Set(issues.filter((i) => i.state === "closed").map((i) => i.number));
@@ -22122,8 +22180,7 @@ async function tryClaim(s) {
   for (const i of ordered) {
     if (!mine(i)) {
       await comment(s, i.number, { kind: "claim", task: i.number, user: s.me }, `${s.me} is taking this task.`);
-      const claims = (await allComments(s, i.number)).filter((c) => meta(c.body)?.kind === "claim");
-      if (claims[0]?.user?.login !== s.me) continue;
+      if (!isMyClaim(s, currentClaim(await allComments(s, i.number)))) continue;
       await api("POST", `repos/${s.hq}/issues/${i.number}/assignees`, { assignees: [s.me] });
     }
     if (statusOf(i) !== "changes") await setStatus(s, i.number, "in-progress", i);
@@ -22239,7 +22296,7 @@ async function inbox({ peek = false } = {}) {
     if (m.sid ? m.sid === s.sid : c.user.login === s.me) continue;
     let text = c.body.replace(TAG, "").trim();
     const forMe = !m.to || m.to === "all" || m.to === s.me;
-    const show = ["question", "submitted", "joined"].includes(m.kind) && lead || m.kind === "task_created" && !lead && (!m.assignee || m.assignee === s.me) || ["answer", "changes", "approved"].includes(m.kind) && m.to === s.me || m.kind === "message" && forMe || m.kind === "lead" || m.kind === "plan" || m.kind === "project";
+    const show = ["question", "submitted", "joined", "left", "released"].includes(m.kind) && lead || m.kind === "reassigned" && (lead || m.to === s.me) || m.kind === "released" && !lead || m.kind === "task_created" && !lead && (!m.assignee || m.assignee === s.me) || ["answer", "changes", "approved"].includes(m.kind) && m.to === s.me || m.kind === "message" && forMe || m.kind === "lead" || m.kind === "plan" || m.kind === "project";
     if (m.kind === "project" && !lead) {
       try {
         if (await acceptProjectInvite(m.project)) text += " (invite accepted automatically)";
@@ -22252,8 +22309,16 @@ async function inbox({ peek = false } = {}) {
   return { you_are_lead: lead, events, room: rm };
 }
 
+// assets/icon-64.png
+var icon_64_default = "data:image/png;base64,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";
+
 // src/mcp.js
-var server = new McpServer({ name: "agent-room", version: "0.1.3" });
+var server = new McpServer({
+  name: "agent-room",
+  title: "Agent Room",
+  version: "0.1.4",
+  icons: [{ src: icon_64_default, mimeType: "image/png", sizes: ["64x64"] }]
+});
 var tool = (name, description, shape, fn) => server.tool(name, description, shape, async (args) => {
   try {
     const out = await fn(args || {});
@@ -22301,7 +22366,17 @@ tool(
 );
 tool("room_invite_close", "ROOM CREATOR ONLY. Close all invite links for this room so nobody else can join with them.", {}, roomInviteClose);
 tool("room_status", "Show the room: lead, members, plan and every task with its status and owner.", {}, roomStatus);
-tool("room_leave", "Disconnect this project folder from its room (nothing is deleted).", {}, async () => roomLeave());
+tool("room_leave", "Leave the room from this folder. Unfinished tasks you were working on go back on the board and the lead is told (work already submitted for review stays with the lead). Nothing is deleted.", {}, roomLeave);
+tool(
+  "task_release",
+  "Put a task back on the board so any free worker can take it, or hand it to a specific member with 'to'. The lead can do this for any task (e.g. someone left or went silent); a worker can release their own.",
+  {
+    task: external_exports.number(),
+    to: external_exports.string().optional().describe("GitHub username to hand it to; omit to free it for anyone"),
+    reason: external_exports.string().optional()
+  },
+  taskRelease
+);
 tool(
   "project_set",
   "LEAD ONLY. Set up the project repo once you know the task: create a new repo on your account (name) or use an existing one (repo). Invites everyone in the room to it; their Claudes accept automatically. Do this before task_create.",

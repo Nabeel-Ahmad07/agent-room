@@ -2,8 +2,12 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { z } from "zod";
 import * as R from "./room.js";
+import icon from "../assets/icon-64.png"; // bundled as a data: URL by esbuild
 
-const server = new McpServer({ name: "agent-room", version: "0.1.3" });
+const server = new McpServer({
+  name: "agent-room", title: "Agent Room", version: "0.1.4",
+  icons: [{ src: icon, mimeType: "image/png", sizes: ["64x64"] }],
+});
 
 const tool = (name, description, shape, fn) =>
   server.tool(name, description, shape, async (args) => {
@@ -41,7 +45,12 @@ tool("room_invite_close", "ROOM CREATOR ONLY. Close all invite links for this ro
 
 tool("room_status", "Show the room: lead, members, plan and every task with its status and owner.", {}, R.roomStatus);
 
-tool("room_leave", "Disconnect this project folder from its room (nothing is deleted).", {}, async () => R.roomLeave());
+tool("room_leave", "Leave the room from this folder. Unfinished tasks you were working on go back on the board and the lead is told (work already submitted for review stays with the lead). Nothing is deleted.", {}, R.roomLeave);
+
+tool("task_release",
+  "Put a task back on the board so any free worker can take it, or hand it to a specific member with 'to'. The lead can do this for any task (e.g. someone left or went silent); a worker can release their own.",
+  { task: z.number(), to: z.string().optional().describe("GitHub username to hand it to; omit to free it for anyone"),
+    reason: z.string().optional() }, R.taskRelease);
 
 tool("project_set",
   "LEAD ONLY. Set up the project repo once you know the task: create a new repo on your account (name) or use an existing one (repo). Invites everyone in the room to it; their Claudes accept automatically. Do this before task_create.",

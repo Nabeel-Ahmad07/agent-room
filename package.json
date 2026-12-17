@@ -1,6 +1,6 @@
 {
   "name": "agent-room",
-  "version": "0.1.3",
+  "version": "0.1.4",
   "description": "Let several people's Claude Code sessions join one room: one lead plans and hands out tasks, workers build them in parallel and push to one GitHub repo.",
   "type": "module",
   "engines": {

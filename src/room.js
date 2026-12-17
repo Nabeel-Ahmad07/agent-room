@@ -345,7 +345,41 @@ async function acceptProjectInvite(project) {
   return ok;
 }
 
-export function roomLeave() { const s = getSession(); saveSession(null); return { left: s ? codeOf(s) : null }; }
+/** Leave the room. Unfinished tasks this folder was working on go back to the board, and the lead is told. */
+export async function roomLeave() {
+  const s = getSession();
+  if (!s) return { left: null };
+  const released = [], problems = [];
+  try {
+    const { meta: rm } = await roomInfo(s);
+    for (const i of await listTaskIssues(s)) {
+      if (i.state !== "open" || statusOf(i) === "review") continue; // submitted work stays with the lead
+      if (!i.assignees?.some((a) => a.login === s.me)) continue;
+      const claim = currentClaim(await allComments(s, i.number));
+      // Mine if this folder claimed it, or it was pre-assigned to me (and I'm not the lead, whose own tasks stay put).
+      if (claim ? !isMyClaim(s, claim) : rm.lead === s.me) continue;
+      try { released.push(await releaseTask(s, i.number, { reason: `${s.me} left the room`, who: s.me })); }
+      catch (e) { problems.push(`#${i.number}: ${e.message}`); }
+    }
+    await comment(s, s.room, { kind: "left", user: s.me, released: released.map((r) => r.task) },
+      `${s.me} left the room.${released.length ? ` Unfinished tasks back on the board: ${released.map((r) => `#${r.task}`).join(", ")}.` : ""}`);
+  } catch (e) { problems.push(e.message); }
+  saveSession(null);
+  return { left: codeOf(s), released, ...(problems.length ? { problems, note: "You've left, but some tasks couldn't be released; ask the lead to run task_release for them." } : {}) };
+}
+
+/** Lead (any task) or the task's holder: put a task back on the board, or hand it to a specific member. */
+export async function taskRelease({ task, to, reason = "" }) {
+  const s = need();
+  const t = await api("GET", `repos/${s.hq}/issues/${task}`);
+  const holder = t.assignees?.[0]?.login;
+  const { meta: m } = await roomInfo(s);
+  if (m.lead !== s.me && holder !== s.me) throw new Error(`Only the lead (${m.lead}) or the person on this task (${holder || "nobody"}) can release it.`);
+  if (t.state === "closed") throw new Error(`Task #${task} is already done.`);
+  return { ok: true, ...(await releaseTask(s, task, { to: to ? to.replace(/^@/, "") : null, reason, who: holder })) };
+}
+
+
 
 async function roomInfo(s) {
   const issue = await api("GET", `repos/${s.hq}/issues/${s.room}`);
@@ -437,6 +471,29 @@ export async function roomStatus() {
   };
 }
 
+/** The winning claim comment since the task was last released (earliest claim wins). */
+function currentClaim(comments) {
+  let lastRelease = -1;
+  comments.forEach((c, idx) => { if (meta(c.body)?.kind === "released") lastRelease = idx; });
+  return comments.slice(lastRelease + 1).find((c) => meta(c.body)?.kind === "claim") || null;
+}
+const isMyClaim = (s, c) => !!c && (meta(c.body)?.sid ? meta(c.body).sid === s.sid : c.user.login === s.me);
+
+/** Free a task (unassign, back to open) or hand it to someone, and tell the room. */
+async function releaseTask(s, n, { to = null, reason = "", who = null } = {}) {
+  const t = await api("GET", `repos/${s.hq}/issues/${n}`);
+  const holders = (t.assignees || []).map((a) => a.login);
+  who = who || holders[0] || null;
+  if (holders.length) await api("DELETE", `repos/${s.hq}/issues/${n}/assignees`, { assignees: holders });
+  if (to) await api("POST", `repos/${s.hq}/issues/${n}/assignees`, { assignees: [to] });
+  await setStatus(s, n, "open", t);
+  const why = reason ? ` (${reason})` : "";
+  await comment(s, n, { kind: "released", task: n, user: who, to }, to ? `Task handed to ${to}${why}.` : `Task released${who ? ` by ${who}` : ""}; it's free again${why}.`);
+  await comment(s, s.room, { kind: to ? "reassigned" : "released", task: n, user: who, to, by: s.me },
+    to ? `#${n} "${t.title}" was handed to ${to}${why}.` : `#${n} "${t.title}" is free again (was ${who || "unassigned"})${why}. Any free worker can take it.`);
+  return { task: n, title: t.title, was: who, now: to || "free" };
+}
+
 /** Claim the next task for me. Returns null if nothing is ready. */
 async function tryClaim(s) {
   const issues = await listTaskIssues(s);
@@ -455,8 +512,7 @@ async function tryClaim(s) {
     if (!mine(i)) {
       // Race-safe claim: everyone posts a claim comment, the earliest one wins.
       await comment(s, i.number, { kind: "claim", task: i.number, user: s.me }, `${s.me} is taking this task.`);
-      const claims = (await allComments(s, i.number)).filter((c) => meta(c.body)?.kind === "claim");
-      if (claims[0]?.user?.login !== s.me) continue;
+      if (!isMyClaim(s, currentClaim(await allComments(s, i.number)))) continue;
       await api("POST", `repos/${s.hq}/issues/${i.number}/assignees`, { assignees: [s.me] });
     }
     if (statusOf(i) !== "changes") await setStatus(s, i.number, "in-progress", i);
@@ -572,7 +628,8 @@ export async function inbox({ peek = false } = {}) {
     let text = c.body.replace(TAG, "").trim();
     const forMe = !m.to || m.to === "all" || m.to === s.me;
     const show =
-      (["question", "submitted", "joined"].includes(m.kind) && lead) ||
+      (["question", "submitted", "joined", "left", "released"].includes(m.kind) && lead) ||
+      (m.kind === "reassigned" && (lead || m.to === s.me)) || (m.kind === "released" && !lead) ||
       (m.kind === "task_created" && !lead && (!m.assignee || m.assignee === s.me)) ||
       (["answer", "changes", "approved"].includes(m.kind) && m.to === s.me) ||
       (m.kind === "message" && forMe) || m.kind === "lead" || m.kind === "plan" || m.kind === "project";

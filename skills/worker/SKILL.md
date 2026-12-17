@@ -24,6 +24,9 @@ A lead Claude on a teammate's computer hands out tasks. Your job is to keep taki
 
 Room updates (answers, requested changes, new tasks) appear in your context automatically as "📬 Agent room update". When changes are requested on a task, `task_next` gives you that task back first, with the feedback.
 
+## Leaving
+If your human says to stop or leave: push what you have to your branch if it's useful, then call `room_leave`. Your unfinished tasks go back on the board and the lead is told, so nothing gets stuck. If you only can't finish one task, call `task_release` for it with a short reason and carry on with the next one.
+
 ## Rules
 - Never push to `main` and never merge; the lead merges.
 - Never force-push someone else's branch.

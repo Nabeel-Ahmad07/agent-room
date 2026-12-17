@@ -192,7 +192,7 @@ async function inbox({ peek = false } = {}) {
     if (m.sid ? m.sid === s.sid : c.user.login === s.me) continue;
     let text = c.body.replace(TAG, "").trim();
     const forMe = !m.to || m.to === "all" || m.to === s.me;
-    const show = ["question", "submitted", "joined"].includes(m.kind) && lead || m.kind === "task_created" && !lead && (!m.assignee || m.assignee === s.me) || ["answer", "changes", "approved"].includes(m.kind) && m.to === s.me || m.kind === "message" && forMe || m.kind === "lead" || m.kind === "plan" || m.kind === "project";
+    const show = ["question", "submitted", "joined", "left", "released"].includes(m.kind) && lead || m.kind === "reassigned" && (lead || m.to === s.me) || m.kind === "released" && !lead || m.kind === "task_created" && !lead && (!m.assignee || m.assignee === s.me) || ["answer", "changes", "approved"].includes(m.kind) && m.to === s.me || m.kind === "message" && forMe || m.kind === "lead" || m.kind === "plan" || m.kind === "project";
     if (m.kind === "project" && !lead) {
       try {
         if (await acceptProjectInvite(m.project)) text += " (invite accepted automatically)";

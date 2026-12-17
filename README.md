@@ -55,6 +55,8 @@ What happens next:
 4. **Questions:** workers' questions and finished work reach the lead automatically, through a hook that runs after every step. The lead answers, reviews, squash-merges with clean commit messages, and deletes the branch.
 5. **Feedback:** rejected work goes back to the same worker with feedback, and tasks that depend on others unlock when those merge.
 
+6. **People come and go:** someone can join mid-way with a new invite link. If someone leaves (`leave the room`), their unfinished tasks go back on the board and the lead is told; the lead can also free a stuck task or hand it to someone with `task_release`.
+
 `/agent-room:room status` shows the board.
 
 ## How it works
@@ -75,6 +77,7 @@ Parts of the plugin:
 - `src/mcp.js`: the MCP tools Claude uses.
 - `src/hook.js`: checks the room at most every 20s and adds news to Claude's context.
 - `skills/`: the `lead`, `worker` and `room` playbooks.
+- `assets/make-icon.cjs`: draws the logo (`node assets/make-icon.cjs .claude-plugin/icon.png 512` and `assets/icon-64.png 64`, the one bundled into the MCP server).
 
 ## Develop
 

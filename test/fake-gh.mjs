@@ -69,6 +69,7 @@ if ((m = p.match(/^repos\/([^/]+)\/([^/]+)(.*)$/))) {
     if (!sub && method === "GET") out(shape(i));
     if (!sub && method === "PATCH") { Object.assign(i, body); out(shape(i)); }
     if (sub === "/labels") { i.labels = body.labels; out([]); }
+    if (sub === "/assignees" && method === "DELETE") { i.assignees = i.assignees.filter((a) => !body.assignees.includes(a)); out(shape(i)); }
     if (sub === "/assignees") { i.assignees = [...new Set([...i.assignees, ...body.assignees])]; out(shape(i)); }
     if (sub === "/comments" && method === "POST") {
       const c = { id: ++S.seq, issue: i.number, body: body.body, user: U(ME), created_at: now() }; r.comments.push(c); out(c);
