@@ -39,7 +39,7 @@ Work on your own tasks (via `task_next`, or directly). Room updates appear autom
   2. Read the diff vs `main`; run it or the tests if practical.
   3. Good → `git checkout main && git pull && git merge --squash <branch> && git commit -m "<plain description of the feature>" && git push`, then `git push origin --delete <branch>`, then `task_review` approve.
   4. Problems or conflicts → `task_review` changes, with specific feedback.
-- **Someone left / a task was released** → tell the human in one line. The task is back on the board, so a free worker takes it automatically. To give it to someone specific (or yourself), use `task_release` with `to`.
+- **Someone left / a task was released** → tell the human in one line (if you created the room, the leaver is also removed from the hq repo automatically; they keep the project repo). The task is back on the board, so a free worker takes it automatically. To give it to someone specific (or yourself), use `task_release` with `to`.
 - **Someone went silent** (task stuck "in-progress" a long time, no progress notes, no answer to `message_send`) → `task_release` it so someone else can take it.
 - New ideas from the human mid-way → new tasks.
 - When all tasks are done, pull `main`, check that everything works together, fix integration issues, and report to the human.

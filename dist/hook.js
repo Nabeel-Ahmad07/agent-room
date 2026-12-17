@@ -100,6 +100,18 @@ var meta = (text) => {
 var tag = (obj, human) => `${human}
 
 <!-- agent-room ${JSON.stringify(obj)} -->`;
+async function comment(s, issue, obj, human) {
+  return api("POST", `repos/${s.hq}/issues/${issue}/comments`, { body: tag({ room: s.room, ...s.sid ? { sid: s.sid } : {}, ...obj }, human) });
+}
+async function allComments(s, issue) {
+  let out = [], page = 1;
+  for (; ; ) {
+    const batch = await api("GET", `repos/${s.hq}/issues/${issue}/comments?per_page=100&page=${page}`);
+    out = out.concat(batch);
+    if (batch.length < 100) return out;
+    page++;
+  }
+}
 async function invite(repo, user) {
   try {
     const r = await api("PUT", `repos/${repo}/collaborators/${user}`, { permission: "push" });
@@ -124,6 +136,50 @@ async function readInvite(gid) {
 }
 var gistComments = (gid) => api("GET", `gists/${gid}/comments?per_page=100`);
 var gistComment = (gid, obj, human) => api("POST", `gists/${gid}/comments`, { body: tag(obj, human) });
+function activeMembers(comments) {
+  const live = /* @__PURE__ */ new Map();
+  for (const c of comments) {
+    const x = meta(c.body);
+    if (x?.kind !== "joined" && x?.kind !== "left") continue;
+    const login = x.user || c.user.login, key = x.sid || `login:${login}`;
+    if (x.kind === "joined") live.set(key, login);
+    else for (const [k, v] of live) if (k === key || !x.sid && v === login) live.delete(k);
+  }
+  return [...new Set(live.values())];
+}
+async function isCollaborator(repo, user) {
+  try {
+    await api("GET", `repos/${repo}/collaborators/${user}`);
+    return true;
+  } catch (e) {
+    if (e.status === 404) return false;
+    throw e;
+  }
+}
+async function removeLeavers(s) {
+  if (!s || !isHqOwner(s)) return [];
+  const comments = await allComments(s, s.room);
+  const active = new Set(activeMembers(comments).map((u) => u.toLowerCase()));
+  const leavers = [...new Set(comments.map((c) => meta(c.body)).filter((x) => x?.kind === "left").map((x) => x.user))].filter((u) => u && !active.has(u.toLowerCase()) && u.toLowerCase() !== s.me.toLowerCase());
+  const removed = [];
+  let elsewhere = null;
+  for (const user of leavers) {
+    if (!await isCollaborator(s.hq, user)) continue;
+    if (!elsewhere) {
+      elsewhere = /* @__PURE__ */ new Set();
+      const rooms = (await api("GET", `repos/${s.hq}/issues?labels=room&state=open&per_page=100`)).filter((i) => i.number !== s.room);
+      for (const r of rooms) for (const u of activeMembers(await allComments(s, r.number))) elsewhere.add(u.toLowerCase());
+    }
+    if (elsewhere.has(user.toLowerCase())) continue;
+    try {
+      await api("DELETE", `repos/${s.hq}/collaborators/${user}`);
+      await comment(s, s.room, { kind: "removed", user }, `${user} was removed from ${s.hq} after leaving. They keep access to the project repo.`);
+      removed.push(user);
+    } catch {
+    }
+  }
+  return removed;
+}
 var isHqOwner = (s) => s.hq.split("/")[0].toLowerCase() === s.me.toLowerCase();
 async function admitPending(s, m) {
   if (!isHqOwner(s) || !(m.invites || []).length) return [];
@@ -232,8 +288,13 @@ async function main() {
     admitted = await admitPending(getSession(), room || {});
   } catch {
   }
-  if (!events.length && !admitted.length) return;
-  const lines = admitted.map((a) => `- [let in] ${a.user} used your invite link and was invited (they'll show as joined in a moment)`).concat(events.map((e) => `- [${e.kind}${e.task ? ` #${e.task}` : ""}${e.question_id ? ` question_id=${e.question_id}` : ""}] ${e.text}`));
+  let removed = [];
+  try {
+    removed = await removeLeavers(getSession());
+  } catch {
+  }
+  if (!events.length && !admitted.length && !removed.length) return;
+  const lines = admitted.map((a) => `- [let in] ${a.user} used your invite link and was invited (they'll show as joined in a moment)`).concat(removed.map((u) => `- [removed] ${u} left, so they were removed from the room's hq repo (they keep the project repo)`)).concat(events.map((e) => `- [${e.kind}${e.task ? ` #${e.task}` : ""}${e.question_id ? ` question_id=${e.question_id}` : ""}] ${e.text}`));
   const guidance = you_are_lead ? "You are the room LEAD. Handle these briefly (answer questions with answer_question; review submissions: fetch the branch, check it, merge into main, push, delete the branch, then task_review), then continue your own work." : "You are a room WORKER. Take these into account (answers, requested changes, new tasks), then continue.";
   process.stdout.write(JSON.stringify({
     hookSpecificOutput: {

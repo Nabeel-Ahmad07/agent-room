@@ -21804,6 +21804,50 @@ async function readInvite(gid) {
 }
 var gistComments = (gid) => api("GET", `gists/${gid}/comments?per_page=100`);
 var gistComment = (gid, obj, human) => api("POST", `gists/${gid}/comments`, { body: tag(obj, human) });
+function activeMembers(comments) {
+  const live = /* @__PURE__ */ new Map();
+  for (const c of comments) {
+    const x = meta(c.body);
+    if (x?.kind !== "joined" && x?.kind !== "left") continue;
+    const login = x.user || c.user.login, key = x.sid || `login:${login}`;
+    if (x.kind === "joined") live.set(key, login);
+    else for (const [k, v] of live) if (k === key || !x.sid && v === login) live.delete(k);
+  }
+  return [...new Set(live.values())];
+}
+async function isCollaborator(repo, user) {
+  try {
+    await api("GET", `repos/${repo}/collaborators/${user}`);
+    return true;
+  } catch (e) {
+    if (e.status === 404) return false;
+    throw e;
+  }
+}
+async function removeLeavers(s) {
+  if (!s || !isHqOwner(s)) return [];
+  const comments = await allComments(s, s.room);
+  const active = new Set(activeMembers(comments).map((u) => u.toLowerCase()));
+  const leavers = [...new Set(comments.map((c) => meta(c.body)).filter((x) => x?.kind === "left").map((x) => x.user))].filter((u) => u && !active.has(u.toLowerCase()) && u.toLowerCase() !== s.me.toLowerCase());
+  const removed = [];
+  let elsewhere = null;
+  for (const user of leavers) {
+    if (!await isCollaborator(s.hq, user)) continue;
+    if (!elsewhere) {
+      elsewhere = /* @__PURE__ */ new Set();
+      const rooms = (await api("GET", `repos/${s.hq}/issues?labels=room&state=open&per_page=100`)).filter((i) => i.number !== s.room);
+      for (const r of rooms) for (const u of activeMembers(await allComments(s, r.number))) elsewhere.add(u.toLowerCase());
+    }
+    if (elsewhere.has(user.toLowerCase())) continue;
+    try {
+      await api("DELETE", `repos/${s.hq}/collaborators/${user}`);
+      await comment(s, s.room, { kind: "removed", user }, `${user} was removed from ${s.hq} after leaving. They keep access to the project repo.`);
+      removed.push(user);
+    } catch {
+    }
+  }
+  return removed;
+}
 var isHqOwner = (s) => s.hq.split("/")[0].toLowerCase() === s.me.toLowerCase();
 async function roomInvite({ uses = 5, hours = 48 } = {}) {
   const s = need();
@@ -22125,7 +22169,7 @@ ${acceptance}` : "",
 async function roomStatus() {
   const s = need();
   const { issue: issue2, meta: m } = await roomInfo(s);
-  const members = [...new Set((await allComments(s, s.room)).map((c) => meta(c.body)).filter((x) => x?.kind === "joined").map((x) => x.user))];
+  const members = activeMembers(await allComments(s, s.room));
   const tasks = (await listTaskIssues(s)).map(shapeTask).sort((a, b) => a.id - b.id);
   return {
     code: codeOf(s),
@@ -22316,7 +22360,7 @@ var icon_64_default = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAEAAAABACAY
 var server = new McpServer({
   name: "agent-room",
   title: "Agent Room",
-  version: "0.1.5",
+  version: "0.1.6",
   icons: [{ src: icon_64_default, mimeType: "image/png", sizes: ["64x64"] }]
 });
 var tool = (name, description, shape, fn) => server.tool(name, description, shape, async (args) => {
@@ -22448,6 +22492,7 @@ tool(
 tool("inbox", "Read new room events for you: questions, submissions, answers, feedback, new tasks, messages.", {}, async () => {
   const { room, ...out } = await inbox();
   const let_in = await admitPending(getSession(), room || {});
-  return let_in.length ? { ...out, let_in } : out;
+  const removed_from_hq = await removeLeavers(getSession()).catch(() => []);
+  return { ...out, ...let_in.length ? { let_in } : {}, ...removed_from_hq.length ? { removed_from_hq } : {} };
 });
 await server.connect(new StdioServerTransport());

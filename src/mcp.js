@@ -5,7 +5,7 @@ import * as R from "./room.js";
 import icon from "../assets/icon-64.png"; // bundled as a data: URL by esbuild
 
 const server = new McpServer({
-  name: "agent-room", title: "Agent Room", version: "0.1.5",
+  name: "agent-room", title: "Agent Room", version: "0.1.6",
   icons: [{ src: icon, mimeType: "image/png", sizes: ["64x64"] }],
 });
 
@@ -99,7 +99,8 @@ tool("message_send", "Send a message to the room, or to one member.",
 tool("inbox", "Read new room events for you: questions, submissions, answers, feedback, new tasks, messages.", {}, async () => {
   const { room, ...out } = await R.inbox();
   const let_in = await R.admitPending(R.getSession(), room || {}); // room creator: admit invite-link requests
-  return let_in.length ? { ...out, let_in } : out;
+  const removed_from_hq = await R.removeLeavers(R.getSession()).catch(() => []); // room creator: revoke hq access of leavers
+  return { ...out, ...(let_in.length ? { let_in } : {}), ...(removed_from_hq.length ? { removed_from_hq } : {}) };
 });
 
 await server.connect(new StdioServerTransport());

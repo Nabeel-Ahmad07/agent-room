@@ -171,6 +171,52 @@ async function readInvite(gid) {
 }
 const gistComments = (gid) => api("GET", `gists/${gid}/comments?per_page=100`);
 const gistComment = (gid, obj, human) => api("POST", `gists/${gid}/comments`, { body: tag(obj, human) });
+/** Logins currently in a room: joined and not left since. Tracked per folder (sid), so leaving one folder keeps your others. */
+function activeMembers(comments) {
+  const live = new Map(); // sid (or login) -> login
+  for (const c of comments) {
+    const x = meta(c.body);
+    if (x?.kind !== "joined" && x?.kind !== "left") continue;
+    const login = x.user || c.user.login, key = x.sid || `login:${login}`;
+    if (x.kind === "joined") live.set(key, login);
+    else for (const [k, v] of live) if (k === key || (!x.sid && v === login)) live.delete(k);
+  }
+  return [...new Set(live.values())];
+}
+
+/**
+ * hq owner only: remove people who left this room from the hq repo, so they can't read the rooms any more.
+ * They keep the project repo (it's their work too). Someone still active in another room of this hq stays.
+ */
+async function isCollaborator(repo, user) {
+  try { await api("GET", `repos/${repo}/collaborators/${user}`); return true; } // 204 = yes
+  catch (e) { if (e.status === 404) return false; throw e; }
+}
+export async function removeLeavers(s) {
+  if (!s || !isHqOwner(s)) return [];
+  const comments = await allComments(s, s.room);
+  const active = new Set(activeMembers(comments).map((u) => u.toLowerCase()));
+  const leavers = [...new Set(comments.map((c) => meta(c.body)).filter((x) => x?.kind === "left").map((x) => x.user))]
+    .filter((u) => u && !active.has(u.toLowerCase()) && u.toLowerCase() !== s.me.toLowerCase());
+  const removed = [];
+  let elsewhere = null;
+  for (const user of leavers) {
+    if (!(await isCollaborator(s.hq, user))) continue; // already gone
+    if (!elsewhere) {
+      elsewhere = new Set();
+      const rooms = (await api("GET", `repos/${s.hq}/issues?labels=room&state=open&per_page=100`)).filter((i) => i.number !== s.room);
+      for (const r of rooms) for (const u of activeMembers(await allComments(s, r.number))) elsewhere.add(u.toLowerCase());
+    }
+    if (elsewhere.has(user.toLowerCase())) continue; // still in another room here
+    try {
+      await api("DELETE", `repos/${s.hq}/collaborators/${user}`);
+      await comment(s, s.room, { kind: "removed", user }, `${user} was removed from ${s.hq} after leaving. They keep access to the project repo.`);
+      removed.push(user);
+    } catch {}
+  }
+  return removed;
+}
+
 const isHqOwner = (s) => s.hq.split("/")[0].toLowerCase() === s.me.toLowerCase();
 
 export async function roomInvite({ uses = 5, hours = 48 } = {}) {
@@ -461,7 +507,7 @@ export async function taskCreate({ title, description, files = [], acceptance = 
 export async function roomStatus() {
   const s = need();
   const { issue, meta: m } = await roomInfo(s);
-  const members = [...new Set((await allComments(s, s.room)).map((c) => meta(c.body)).filter((x) => x?.kind === "joined").map((x) => x.user))];
+  const members = activeMembers(await allComments(s, s.room));
   const tasks = (await listTaskIssues(s)).map(shapeTask).sort((a, b) => a.id - b.id);
   return {
     code: codeOf(s), project: m.project, lead: m.lead, you: s.me, you_are_lead: m.lead === s.me, members,

@@ -126,6 +126,12 @@ assert.deepEqual(dl.released.map((r) => r.task), [t6.id]); log(`dave left; #${t6
 const leadNews = await alice("inbox");
 assert.ok(leadNews.events.some((e) => e.kind === "left" && /dave left/.test(e.text)));
 assert.ok(leadNews.events.some((e) => e.kind === "released" && e.task === t6.id)); log("lead was told dave left and the task is free");
+assert.deepEqual(leadNews.removed_from_hq, ["dave"]);
+const ghState = JSON.parse(fs.readFileSync(path.join(tmp, "gh.json"), "utf8"));
+assert.ok(!ghState.repos["alice/agent-room-hq"].collabs.includes("dave"));
+assert.ok(ghState.repos["alice/todo-app"].collabs.includes("dave")); log("dave was removed from the hq but kept the project repo");
+assert.ok(!(await alice("room_status")).members.includes("dave")); log("dave no longer listed as a member");
+assert.equal((await alice("inbox")).removed_from_hq, undefined); log("removal happens once");
 assert.equal((await alice("room_status")).tasks.find((x) => x.id === t6.id).status, "open");
 const carolTask = (await carol("room_status")).tasks.find((x) => x.assignee === "carol" && x.status === "in-progress");
 await carol("task_submit", { task: carolTask.id, branch: carolTask.branch, summary: "done" });

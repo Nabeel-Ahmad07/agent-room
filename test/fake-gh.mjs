@@ -50,7 +50,9 @@ if ((m = p.match(/^repos\/([^/]+)\/([^/]+)(.*)$/))) {
   if ((m = rest.match(/^\/branches\/(.+)$/))) { if (decodeURIComponent(m[1]).startsWith("task/")) out({ name: m[1] }); fail(404); }
   if (rest === "/labels") { if (r.labels.includes(body.name)) fail(422); r.labels.push(body.name); out({}); }
   if ((m = rest.match(/^\/collaborators\/(.+)$/))) {
+    if (method === "GET") { if (r && (r.collabs.includes(m[1]) || r.owner === m[1])) out(); fail(404); }
     if (!r || r.owner !== ME) fail(403);
+    if (method === "DELETE") { r.collabs = r.collabs.filter((u) => u !== m[1]); S.removed = [...(S.removed || []), `${o}/${n}:${m[1]}`]; out(); }
     S.invites.push({ id: ++S.seq, to: m[1], repository: { full_name: `${o}/${n}` } }); out({});
   }
   const shape = (i) => ({ ...i, labels: i.labels.map((name) => ({ name })), assignees: i.assignees.map(U) });
