@@ -23,7 +23,15 @@ async function main() {
   fs.mkdirSync(path.dirname(stamp), { recursive: true });
   fs.writeFileSync(stamp, "");
 
-  const { events, you_are_lead, room } = await R.inbox();
+  let got;
+  try { got = await R.inbox(); }
+  catch (e) {
+    if (e.code !== "ROOM_ENDED") throw e;
+    process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: input.hook_event_name || "PostToolUse",
+      additionalContext: `📬 Agent room update:\n- [ended] ${e.message}\n\nTell your human in one line; stop taking room tasks.` } }));
+    return;
+  }
+  const { events, you_are_lead, room } = got;
   // Room creator: let in anyone who asked through an invite link.
   let admitted = [];
   try { admitted = await R.admitPending(R.getSession(), room || {}); } catch {}

@@ -54,8 +54,9 @@ What happens next:
 3. **Build:** workers claim tasks (never the same one twice), build them on a `task/...` branch, push, and submit.
 4. **Questions:** workers' questions and finished work reach the lead automatically, through a hook that runs after every step. The lead answers, reviews, squash-merges with clean commit messages, and deletes the branch.
 5. **Feedback:** rejected work goes back to the same worker with feedback, and tasks that depend on others unlock when those merge.
-
 6. **People come and go:** someone can join mid-way with a new invite link. If someone leaves (`leave the room`), their unfinished tasks go back on the board and the lead is told; the lead can also free a stuck task or hand it to someone with `task_release`. People who leave are removed from `agent-room-hq` automatically (by the room creator's Claude, next time it checks the room), so they can't read the rooms any more. They keep access to the project repo, since it's their work too. Someone still in another of your rooms keeps hq access until they leave that one too.
+7. **When you're done:** tell your Claude "end the room". It closes the invite links and any unfinished tasks, and removes everyone from `agent-room-hq`. Everyone keeps the project repo, and nothing is deleted.
+8. **Merge conflicts** are handled by the Claudes: workers update their branch from `main` before submitting (the plugin refuses a branch that's behind), and the lead resolves small clashes itself or sends the task back with instructions.
 
 `/agent-room:room status` shows the board.
 

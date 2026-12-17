@@ -5,7 +5,7 @@ import * as R from "./room.js";
 import icon from "../assets/icon-64.png"; // bundled as a data: URL by esbuild
 
 const server = new McpServer({
-  name: "agent-room", title: "Agent Room", version: "0.1.6",
+  name: "agent-room", title: "Agent Room", version: "0.1.7",
   icons: [{ src: icon, mimeType: "image/png", sizes: ["64x64"] }],
 });
 
@@ -42,6 +42,10 @@ tool("room_wait",
     wait_seconds: z.number().optional().describe("Default 120, max 240") }, R.roomWait);
 
 tool("room_invite_close", "ROOM CREATOR ONLY. Close all invite links for this room so nobody else can join with them.", {}, R.roomInviteClose);
+
+tool("room_end",
+  "ROOM CREATOR ONLY. End the room for good when the project is over: closes invite links, closes the room and any unfinished tasks, and removes everyone from the hq repo. Everyone keeps the project repo; nothing is deleted. Confirm with your human before calling.",
+  { reason: z.string().optional().describe("Short note for the team, e.g. 'Hackathon is over.'") }, R.roomEnd);
 
 tool("room_status", "Show the room: lead, members, plan and every task with its status and owner.", {}, R.roomStatus);
 

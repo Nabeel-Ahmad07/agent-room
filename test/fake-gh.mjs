@@ -46,7 +46,10 @@ if ((m = p.match(/^repos\/([^/]+)\/([^/]+)(.*)$/))) {
   const [, o, n, rest] = m;
   if (!rest && !S.repos[`${o}/${n}`]) fail(404);
   const r = rest.startsWith("/collaborators") && !S.repos[`${o}/${n}`] ? null : repoOf(o, n);
-  if (!rest) out({ full_name: `${o}/${n}` });
+  if (!rest) out({ full_name: `${o}/${n}`, default_branch: "main" });
+  if ((m = rest.match(/^\/compare\/(.+)$/))) out({ behind_by: /behind/.test(decodeURIComponent(m[1])) ? 2 : 0 });
+  if (rest === "/invitations" && method === "GET") out(S.invites.filter((i) => i.repository.full_name === `${o}/${n}`).map((i) => ({ id: i.id, invitee: U(i.to) })));
+  if ((m = rest.match(/^\/invitations\/(\d+)$/)) && method === "DELETE") { S.invites = S.invites.filter((i) => i.id != m[1]); out(); }
   if ((m = rest.match(/^\/branches\/(.+)$/))) { if (decodeURIComponent(m[1]).startsWith("task/")) out({ name: m[1] }); fail(404); }
   if (rest === "/labels") { if (r.labels.includes(body.name)) fail(422); r.labels.push(body.name); out({}); }
   if ((m = rest.match(/^\/collaborators\/(.+)$/))) {
@@ -62,7 +65,7 @@ if ((m = p.match(/^repos\/([^/]+)\/([^/]+)(.*)$/))) {
   }
   if (rest === "/issues" && method === "GET") {
     const want = (q.labels || "").split(",").filter(Boolean);
-    out(r.issues.filter((i) => want.every((l) => i.labels.includes(l))).map(shape));
+    out(r.issues.filter((i) => want.every((l) => i.labels.includes(l)) && (!q.state || q.state === "all" || i.state === q.state)).map(shape));
   }
   if (rest === "/issues/comments" && method === "GET") out(r.comments.filter((c) => !q.since || c.created_at >= q.since));
   if ((m = rest.match(/^\/issues\/comments\/(\d+)$/))) out(r.comments.find((c) => c.id == m[1]));

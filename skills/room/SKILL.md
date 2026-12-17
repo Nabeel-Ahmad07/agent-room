@@ -1,7 +1,7 @@
 ---
 name: room
-description: Create, join, invite to, check or leave an agent room (a shared workspace where several people's Claude Code sessions work on one GitHub repo). Use for "create a room", "make an invite link", "join room <code or link>", a pasted gist.github.com agent room invite link, "room status", "who's in the room", "leave the room".
-argument-hint: create for <repo> | join <invite link or code> | invite | status | leave
+description: Create, join, invite to, check, leave or end an agent room (a shared workspace where several people's Claude Code sessions work on one GitHub repo). Use for "create a room", "make an invite link", "join room <code or link>", a pasted gist.github.com agent room invite link, "room status", "who's in the room", "leave the room", "end the room", "we're done with the room".
+argument-hint: create | join <invite link or code> | invite | status | leave | end
 ---
 
 # Agent room basics
@@ -20,5 +20,6 @@ Arguments (if any): $ARGUMENTS
   3. Start `/agent-room:worker` behaviour unless the user said they will lead.
 - **Status**: call `room_status` and summarise: lead, members, open invite links, and tasks grouped by status, as a short table.
 - **Leave**: call `room_leave`.
+- **End** (the project is over; room creator only): confirm once with the user ("This closes the room for everyone and removes them from your agent-room-hq; everyone keeps the project repo. End it?"), then call `room_end` and report who was removed and any unfinished tasks it closed. If you're not the creator, suggest `room_leave` instead.
 
 If a tool says the GitHub CLI isn't signed in or installed, help the user fix it: install from https://cli.github.com if needed, then run `gh auth login` for them (it opens the browser and they click Authorize).

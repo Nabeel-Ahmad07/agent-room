@@ -37,12 +37,14 @@ Work on your own tasks (via `task_next`, or directly). Room updates appear autom
 - **Submitted task** → review it:
   1. `git fetch origin && git checkout <branch> && git pull`
   2. Read the diff vs `main`; run it or the tests if practical.
-  3. Good → `git checkout main && git pull && git merge --squash <branch> && git commit -m "<plain description of the feature>" && git push`, then `git push origin --delete <branch>`, then `task_review` approve.
-  4. Problems or conflicts → `task_review` changes, with specific feedback.
+  3. Good → `git checkout main && git pull && git merge --squash <branch> && git commit -m "<plain description of the feature>" && git push`, then `git push origin --delete <branch>`, then `task_review` approve. To credit the worker, add `--author="<their name> <their email>"` (from `git log -1 <branch>`).
+  4. Problems → `task_review` changes, with specific feedback.
+  5. **Merge conflict** (the squash merge stops with CONFLICT): run `git reset --merge` to undo it. If the clash is small and obvious (e.g. both added a line in the same spot), resolve it yourself: merge `main` into the branch, keep both sides, run the tests, push the branch, then squash-merge as above. Otherwise `task_review` changes with: "Conflicts with main in <files>. Run git fetch origin && git merge origin/main, keep both sides' changes where they make sense, run the tests, push, and submit again." Don't bother the human with conflicts.
 - **Someone left / a task was released** → tell the human in one line (if you created the room, the leaver is also removed from the hq repo automatically; they keep the project repo). The task is back on the board, so a free worker takes it automatically. To give it to someone specific (or yourself), use `task_release` with `to`.
 - **Someone went silent** (task stuck "in-progress" a long time, no progress notes, no answer to `message_send`) → `task_release` it so someone else can take it.
 - New ideas from the human mid-way → new tasks.
 - When all tasks are done, pull `main`, check that everything works together, fix integration issues, and report to the human.
+- **Ending the room**: when the human says the project is over ("end the room", "we're done"), confirm once, then call `room_end` (room creator only). It closes invite links and unfinished tasks and removes everyone from the hq repo; everyone keeps the project repo. Report who was removed and any unfinished tasks it closed.
 
 ## Rules
 - Commit messages and code must look like normal team work: no task numbers, room codes or mentions of agents.

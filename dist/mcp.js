@@ -21815,6 +21815,89 @@ function activeMembers(comments) {
   }
   return [...new Set(live.values())];
 }
+async function activeInOtherRooms(s) {
+  const set = /* @__PURE__ */ new Set();
+  const rooms = (await api("GET", `repos/${s.hq}/issues?labels=room&state=open&per_page=100`)).filter((i) => i.number !== s.room && !i.pull_request);
+  for (const r of rooms) for (const u of activeMembers(await allComments(s, r.number))) set.add(u.toLowerCase());
+  return set;
+}
+async function roomEnd({ reason = "" } = {}) {
+  const s = need();
+  if (!isHqOwner(s)) throw new Error(`Only the room creator (${s.hq.split("/")[0]}) can end the room, because only they can remove people from ${s.hq}. To stop working in it yourself, use room_leave.`);
+  const { issue: issue2, meta: m } = await roomInfo(s);
+  const comments = await allComments(s, s.room);
+  const people = /* @__PURE__ */ new Set();
+  for (const c of comments) {
+    const x = meta(c.body);
+    if (x?.kind === "joined" && x.user) people.add(x.user);
+  }
+  const admitted = /* @__PURE__ */ new Set();
+  for (const gid of m.invites || []) {
+    try {
+      for (const c of await gistComments(gid)) {
+        const x = meta(c.body);
+        if (x?.kind === "admitted" && x.user) admitted.add(x.user.toLowerCase());
+      }
+    } catch {
+    }
+    try {
+      await api("DELETE", `gists/${gid}`);
+    } catch (e) {
+      if (e.status !== 404) throw e;
+    }
+  }
+  const unfinished = [];
+  for (const t of await listTaskIssues(s)) {
+    if (t.state !== "open") continue;
+    unfinished.push({ id: t.number, title: t.title, status: statusOf(t) });
+    await comment(s, t.number, { kind: "ended", task: t.number }, "Closed because the room ended.");
+    await api("PATCH", `repos/${s.hq}/issues/${t.number}`, { state: "closed" });
+  }
+  await comment(
+    s,
+    s.room,
+    { kind: "ended", user: s.me, to: "all" },
+    `${s.me} ended the room.${reason ? ` ${reason}` : ""} Thanks, everyone! ${m.project ? `The project repo ${m.project} stays as it is, and everyone keeps access to it.` : ""}`.trim()
+  );
+  m.invites = [];
+  m.ended = (/* @__PURE__ */ new Date()).toISOString();
+  await api("PATCH", `repos/${s.hq}/issues/${s.room}`, { body: setMeta(issue2.body, m), state: "closed" });
+  const elsewhere = await activeInOtherRooms(s);
+  const removed = [], kept = [];
+  for (const user of people) {
+    if (user.toLowerCase() === s.me.toLowerCase()) continue;
+    if (elsewhere.has(user.toLowerCase())) {
+      kept.push(user);
+      continue;
+    }
+    try {
+      if (await isCollaborator(s.hq, user)) {
+        await api("DELETE", `repos/${s.hq}/collaborators/${user}`);
+        removed.push(user);
+      }
+    } catch {
+    }
+  }
+  try {
+    for (const inv of await api("GET", `repos/${s.hq}/invitations?per_page=100`) || []) {
+      const u = inv.invitee?.login;
+      if (u && admitted.has(u.toLowerCase()) && !elsewhere.has(u.toLowerCase())) {
+        await api("DELETE", `repos/${s.hq}/invitations/${inv.id}`);
+        removed.push(u);
+      }
+    }
+  } catch {
+  }
+  saveSession(null);
+  return {
+    ended: codeOf(s),
+    removed_from_hq: removed,
+    ...kept.length ? { kept_in_hq_because_in_another_room: kept } : {},
+    closed_unfinished_tasks: unfinished,
+    project: m.project || null,
+    message: `Room ended. Invite links closed${removed.length ? `, ${removed.join(", ")} removed from ${s.hq}` : ""}.${m.project ? ` Everyone keeps ${m.project}.` : ""} This folder is no longer in a room.`
+  };
+}
 async function isCollaborator(repo, user) {
   try {
     await api("GET", `repos/${repo}/collaborators/${user}`);
@@ -21833,11 +21916,7 @@ async function removeLeavers(s) {
   let elsewhere = null;
   for (const user of leavers) {
     if (!await isCollaborator(s.hq, user)) continue;
-    if (!elsewhere) {
-      elsewhere = /* @__PURE__ */ new Set();
-      const rooms = (await api("GET", `repos/${s.hq}/issues?labels=room&state=open&per_page=100`)).filter((i) => i.number !== s.room);
-      for (const r of rooms) for (const u of activeMembers(await allComments(s, r.number))) elsewhere.add(u.toLowerCase());
-    }
+    elsewhere ||= await activeInOtherRooms(s);
     if (elsewhere.has(user.toLowerCase())) continue;
     try {
       await api("DELETE", `repos/${s.hq}/collaborators/${user}`);
@@ -22080,8 +22159,23 @@ async function taskRelease({ task, to, reason = "" }) {
   return { ok: true, ...await releaseTask(s, task, { to: to ? to.replace(/^@/, "") : null, reason, who: holder }) };
 }
 async function roomInfo(s) {
-  const issue2 = await api("GET", `repos/${s.hq}/issues/${s.room}`);
-  return { issue: issue2, meta: meta(issue2.body) || {} };
+  let issue2;
+  try {
+    issue2 = await api("GET", `repos/${s.hq}/issues/${s.room}`);
+  } catch (e) {
+    if (e.status === 404) roomGone(s);
+    throw e;
+  }
+  const m = meta(issue2.body) || {};
+  if (m.ended) roomGone(s);
+  return { issue: issue2, meta: m };
+}
+function roomGone(s) {
+  const cur = getSession();
+  if (cur && cur.hq === s.hq && cur.room === s.room) saveSession(null);
+  const e = new Error(`The agent room ${codeOf(s)} has ended (or you no longer have access to it), so this folder has left it. Your code and the project repo are still yours. To work in a new room, join with a new invite link.`);
+  e.code = "ROOM_ENDED";
+  throw e;
 }
 async function claimLead() {
   const s = need();
@@ -22264,6 +22358,11 @@ async function taskSubmit({ task, branch, summary }) {
   if (!await apiOrNull("GET", `repos/${project}/branches/${encodeURIComponent(branch)}`)) {
     throw new Error(`Branch "${branch}" isn't on GitHub (${project}) yet. Push it first: git push -u origin ${branch}`);
   }
+  const base = (await apiOrNull("GET", `repos/${project}`))?.default_branch || "main";
+  const cmp = await apiOrNull("GET", `repos/${project}/compare/${encodeURIComponent(base)}...${encodeURIComponent(branch)}`);
+  if (cmp?.behind_by > 0) {
+    throw new Error(`Branch "${branch}" is missing ${cmp.behind_by} newer commit(s) from ${base}, so it may clash with work already merged. Update it first: git fetch origin && git merge origin/${base}. If git reports conflicts, open those files, keep both sides' changes where they make sense, run the tests, commit, then git push and call task_submit again.`);
+  }
   await setStatus(s, task, "review");
   await comment(s, task, { kind: "submitted", task, branch }, `**Ready for review** on branch \`${branch}\`
 
@@ -22316,6 +22415,7 @@ async function message({ text, to }) {
 }
 async function inbox({ peek = false } = {}) {
   const s = need();
+  const { meta: rm } = await roomInfo(s);
   const since = s.lastSeen || (/* @__PURE__ */ new Date(0)).toISOString();
   const seenAtLast = new Set(s.seenAtLast || []);
   let comments = [];
@@ -22324,7 +22424,6 @@ async function inbox({ peek = false } = {}) {
     comments = comments.concat(b);
     if (b.length < 100) break;
   }
-  const { meta: rm } = await roomInfo(s);
   const lead = rm.lead === s.me;
   const events = [];
   let latest = since, atLatest = [...seenAtLast];
@@ -22340,7 +22439,7 @@ async function inbox({ peek = false } = {}) {
     if (m.sid ? m.sid === s.sid : c.user.login === s.me) continue;
     let text = c.body.replace(TAG, "").trim();
     const forMe = !m.to || m.to === "all" || m.to === s.me;
-    const show = ["question", "submitted", "joined", "left", "released"].includes(m.kind) && lead || m.kind === "reassigned" && (lead || m.to === s.me) || m.kind === "released" && !lead || m.kind === "task_created" && !lead && (!m.assignee || m.assignee === s.me) || ["answer", "changes", "approved"].includes(m.kind) && m.to === s.me || m.kind === "message" && forMe || m.kind === "lead" || m.kind === "plan" || m.kind === "project";
+    const show = ["question", "submitted", "joined", "left", "released"].includes(m.kind) && lead || m.kind === "reassigned" && (lead || m.to === s.me) || m.kind === "released" && !lead || m.kind === "task_created" && !lead && (!m.assignee || m.assignee === s.me) || ["answer", "changes", "approved"].includes(m.kind) && m.to === s.me || m.kind === "message" && forMe || m.kind === "ended" || m.kind === "lead" || m.kind === "plan" || m.kind === "project";
     if (m.kind === "project" && !lead) {
       try {
         if (await acceptProjectInvite(m.project)) text += " (invite accepted automatically)";
@@ -22360,7 +22459,7 @@ var icon_64_default = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAEAAAABACAY
 var server = new McpServer({
   name: "agent-room",
   title: "Agent Room",
-  version: "0.1.6",
+  version: "0.1.7",
   icons: [{ src: icon_64_default, mimeType: "image/png", sizes: ["64x64"] }]
 });
 var tool = (name, description, shape, fn) => server.tool(name, description, shape, async (args) => {
@@ -22409,6 +22508,12 @@ tool(
   roomWait
 );
 tool("room_invite_close", "ROOM CREATOR ONLY. Close all invite links for this room so nobody else can join with them.", {}, roomInviteClose);
+tool(
+  "room_end",
+  "ROOM CREATOR ONLY. End the room for good when the project is over: closes invite links, closes the room and any unfinished tasks, and removes everyone from the hq repo. Everyone keeps the project repo; nothing is deleted. Confirm with your human before calling.",
+  { reason: external_exports.string().optional().describe("Short note for the team, e.g. 'Hackathon is over.'") },
+  roomEnd
+);
 tool("room_status", "Show the room: lead, members, plan and every task with its status and owner.", {}, roomStatus);
 tool("room_leave", "Leave the room from this folder. Unfinished tasks you were working on go back on the board and the lead is told (work already submitted for review stays with the lead). Nothing is deleted.", {}, roomLeave);
 tool(

@@ -19,10 +19,12 @@ A lead Claude on a teammate's computer hands out tasks. Your job is to keep taki
 3. Build it. **Only touch the files/areas the task owns.** If you must change something outside it, ask the lead first with `ask_lead`.
 4. Unclear requirement → `ask_lead`. If no answer comes quickly, make a sensible assumption, note it, and continue.
 5. Optionally post progress with `task_update` on longer tasks.
-6. Done → run it or the tests if possible, commit with plain, normal commit messages (no task numbers or agent mentions), `git push -u origin <branch>`, then `task_submit` with a short summary: what you built, how to test it, assumptions.
+6. Done → run it or the tests if possible, commit with plain, normal commit messages (no task numbers or agent mentions). Then bring in what others merged meanwhile: `git fetch origin && git merge origin/main`. If git reports conflicts, open those files, keep both sides' changes where they make sense (yours and what's already on main), run the tests again and commit. Then `git push -u origin <branch>` and `task_submit` with a short summary: what you built, how to test it, assumptions. If `task_submit` says the branch is behind main, do this merge step and submit again.
 7. Go back to step 1.
 
 Room updates (answers, requested changes, new tasks) appear in your context automatically as "📬 Agent room update". When changes are requested on a task, `task_next` gives you that task back first, with the feedback.
+
+If a tool or room update says **the room has ended**, tell your human in one line and stop the loop. Their code and the project repo stay as they are.
 
 ## Leaving
 If your human says to stop or leave: push what you have to your branch if it's useful, then call `room_leave`. Your unfinished tasks go back on the board and the lead is told, so nothing gets stuck. You lose access to the room's hq repo shortly after, but keep the project repo. If you only can't finish one task, call `task_release` for it with a short reason and carry on with the next one.

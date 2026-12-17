@@ -79,6 +79,7 @@ const apiTask = [nb, nc].find((x) => x.task.id === t1.id);
 const apiWorker = apiTask === nb ? bob : carol;
 const apiName = apiTask === nb ? "bob" : "carol";
 await assert.rejects(apiWorker("task_submit", { task: t1.id, branch: "not-pushed", summary: "x" }), /isn't on GitHub/); log("submit refuses a branch that was never pushed");
+await assert.rejects(apiWorker("task_submit", { task: t1.id, branch: "task/behind-main", summary: "x" }), /missing 2 newer commit.*git merge origin\/main/s); log("submit asks to update a branch that is behind main");
 await apiWorker("task_submit", { task: t1.id, branch: apiTask.branch, summary: "CRUD done" });
 const ai = await alice("inbox");
 assert.ok(ai.events.some((e) => e.kind === "submitted" && e.task === t1.id)); log(`lead notified: ${apiName} submitted #${t1.id}`);
@@ -147,5 +148,19 @@ log(`lead handed #${t6.id} to bob; bob was told (he gets it after finishing his 
 
 await bob("claim_lead");
 assert.equal((await alice("room_status")).lead, "bob"); log("lead can be handed over");
+
+// ---- the room creator ends the room ----
+await assert.rejects(carol("room_end"), /Only the room creator/); log("only the creator can end the room");
+const ended = await alice("room_end", { reason: "Hackathon is over." });
+assert.deepEqual(ended.removed_from_hq.sort(), ["bob", "carol"]);
+assert.ok(ended.closed_unfinished_tasks.length > 0);
+const gs = JSON.parse(fs.readFileSync(path.join(tmp, "gh.json"), "utf8"));
+assert.deepEqual(gs.repos["alice/agent-room-hq"].collabs, []);
+assert.ok(gs.repos["alice/todo-app"].collabs.includes("bob") && gs.repos["alice/todo-app"].collabs.includes("carol"));
+assert.ok(gs.repos["alice/agent-room-hq"].issues.every((i) => i.state === "closed"));
+assert.equal(Object.keys(gs.gists).length, 0); log("room ended: links closed, tasks closed, everyone off the hq, project kept");
+await assert.rejects(bob("inbox"), /has ended/);
+await assert.rejects(bob("room_status"), /isn't in a room/); log("members are told plainly and their folder leaves the room");
+await assert.rejects(alice("room_status"), /isn't in a room/); log("the creator's folder leaves the room too");
 console.log("\nALL TESTS PASSED");
 process.exit(0);

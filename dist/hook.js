@@ -60,6 +60,7 @@ async function apiOrNull(method, path3, body) {
 }
 
 // src/room.js
+var HQ_NAME = "agent-room-hq";
 var HOME = process.env.AGENT_ROOM_HOME || path.join(os.homedir(), ".agent-room");
 var SESS_FILE = path.join(HOME, "sessions.json");
 var projectDir = () => {
@@ -123,6 +124,7 @@ async function invite(repo, user) {
     return `not invited: ${e.message}`;
   }
 }
+var codeOf = (s) => s.hq.endsWith(`/${HQ_NAME}`) ? `${s.hq.split("/")[0]}#${s.room}` : `${s.hq}#${s.room}`;
 var INVITE_FILE = "agent-room-invite.json";
 async function readInvite(gid) {
   const g = await apiOrNull("GET", `gists/${gid}`);
@@ -147,6 +149,12 @@ function activeMembers(comments) {
   }
   return [...new Set(live.values())];
 }
+async function activeInOtherRooms(s) {
+  const set = /* @__PURE__ */ new Set();
+  const rooms = (await api("GET", `repos/${s.hq}/issues?labels=room&state=open&per_page=100`)).filter((i) => i.number !== s.room && !i.pull_request);
+  for (const r of rooms) for (const u of activeMembers(await allComments(s, r.number))) set.add(u.toLowerCase());
+  return set;
+}
 async function isCollaborator(repo, user) {
   try {
     await api("GET", `repos/${repo}/collaborators/${user}`);
@@ -165,11 +173,7 @@ async function removeLeavers(s) {
   let elsewhere = null;
   for (const user of leavers) {
     if (!await isCollaborator(s.hq, user)) continue;
-    if (!elsewhere) {
-      elsewhere = /* @__PURE__ */ new Set();
-      const rooms = (await api("GET", `repos/${s.hq}/issues?labels=room&state=open&per_page=100`)).filter((i) => i.number !== s.room);
-      for (const r of rooms) for (const u of activeMembers(await allComments(s, r.number))) elsewhere.add(u.toLowerCase());
-    }
+    elsewhere ||= await activeInOtherRooms(s);
     if (elsewhere.has(user.toLowerCase())) continue;
     try {
       await api("DELETE", `repos/${s.hq}/collaborators/${user}`);
@@ -219,11 +223,27 @@ async function acceptProjectInvite(project) {
   return ok;
 }
 async function roomInfo(s) {
-  const issue = await api("GET", `repos/${s.hq}/issues/${s.room}`);
-  return { issue, meta: meta(issue.body) || {} };
+  let issue;
+  try {
+    issue = await api("GET", `repos/${s.hq}/issues/${s.room}`);
+  } catch (e) {
+    if (e.status === 404) roomGone(s);
+    throw e;
+  }
+  const m = meta(issue.body) || {};
+  if (m.ended) roomGone(s);
+  return { issue, meta: m };
+}
+function roomGone(s) {
+  const cur = getSession();
+  if (cur && cur.hq === s.hq && cur.room === s.room) saveSession(null);
+  const e = new Error(`The agent room ${codeOf(s)} has ended (or you no longer have access to it), so this folder has left it. Your code and the project repo are still yours. To work in a new room, join with a new invite link.`);
+  e.code = "ROOM_ENDED";
+  throw e;
 }
 async function inbox({ peek = false } = {}) {
   const s = need();
+  const { meta: rm } = await roomInfo(s);
   const since = s.lastSeen || (/* @__PURE__ */ new Date(0)).toISOString();
   const seenAtLast = new Set(s.seenAtLast || []);
   let comments = [];
@@ -232,7 +252,6 @@ async function inbox({ peek = false } = {}) {
     comments = comments.concat(b);
     if (b.length < 100) break;
   }
-  const { meta: rm } = await roomInfo(s);
   const lead = rm.lead === s.me;
   const events = [];
   let latest = since, atLatest = [...seenAtLast];
@@ -248,7 +267,7 @@ async function inbox({ peek = false } = {}) {
     if (m.sid ? m.sid === s.sid : c.user.login === s.me) continue;
     let text = c.body.replace(TAG, "").trim();
     const forMe = !m.to || m.to === "all" || m.to === s.me;
-    const show = ["question", "submitted", "joined", "left", "released"].includes(m.kind) && lead || m.kind === "reassigned" && (lead || m.to === s.me) || m.kind === "released" && !lead || m.kind === "task_created" && !lead && (!m.assignee || m.assignee === s.me) || ["answer", "changes", "approved"].includes(m.kind) && m.to === s.me || m.kind === "message" && forMe || m.kind === "lead" || m.kind === "plan" || m.kind === "project";
+    const show = ["question", "submitted", "joined", "left", "released"].includes(m.kind) && lead || m.kind === "reassigned" && (lead || m.to === s.me) || m.kind === "released" && !lead || m.kind === "task_created" && !lead && (!m.assignee || m.assignee === s.me) || ["answer", "changes", "approved"].includes(m.kind) && m.to === s.me || m.kind === "message" && forMe || m.kind === "ended" || m.kind === "lead" || m.kind === "plan" || m.kind === "project";
     if (m.kind === "project" && !lead) {
       try {
         if (await acceptProjectInvite(m.project)) text += " (invite accepted automatically)";
@@ -282,7 +301,21 @@ async function main() {
   }
   fs2.mkdirSync(path2.dirname(stamp), { recursive: true });
   fs2.writeFileSync(stamp, "");
-  const { events, you_are_lead, room } = await inbox();
+  let got;
+  try {
+    got = await inbox();
+  } catch (e) {
+    if (e.code !== "ROOM_ENDED") throw e;
+    process.stdout.write(JSON.stringify({ hookSpecificOutput: {
+      hookEventName: input.hook_event_name || "PostToolUse",
+      additionalContext: `\u{1F4EC} Agent room update:
+- [ended] ${e.message}
+
+Tell your human in one line; stop taking room tasks.`
+    } }));
+    return;
+  }
+  const { events, you_are_lead, room } = got;
   let admitted = [];
   try {
     admitted = await admitPending(getSession(), room || {});
