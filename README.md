@@ -20,7 +20,7 @@ claude plugin marketplace add Nabeel-Ahmad07/agent-room
 claude plugin install agent-room@agent-room
 ```
 
-Then start a new Claude Code session (or run `/reload-plugins`). You should see the `agent-room` MCP tools in `/mcp` and the skills `/agent-room:room`, `/agent-room:lead` and `/agent-room:worker`.
+Then restart Claude Code (or start a new session). You should see the `agent-room` MCP tools in `/mcp` and the skills `/agent-room:room`, `/agent-room:lead` and `/agent-room:worker`.
 
 Requirements: Node 18+ and the GitHub CLI, signed in (`gh auth login`). If `gh` isn't set up, Claude will walk you through it.
 
