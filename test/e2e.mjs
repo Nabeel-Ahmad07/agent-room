@@ -12,15 +12,15 @@ const root = path.resolve(import.meta.dirname, "..");
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "agentic-room-"));
 const gh = path.join(root, "test/fake-gh.mjs");
 fs.chmodSync(gh, 0o755);
-const envFor = (u, f = "proj") => ({ ...process.env, AGENTIC_ROOM_GH: gh, FAKE_GH_STATE: path.join(tmp, "gh.json"), FAKE_GH_USER: u,
+const envFor = (u, f = "proj", extra = {}) => ({ ...process.env, ...extra, AGENTIC_ROOM_GH: gh, FAKE_GH_STATE: path.join(tmp, "gh.json"), FAKE_GH_USER: u,
   AGENTIC_ROOM_HOME: path.join(tmp, u), CLAUDE_PROJECT_DIR: path.join(tmp, u, f), AGENTIC_ROOM_HOOK_INTERVAL_MS: "0" });
 
 // Seed the project repo, owned by alice.
 fs.writeFileSync(path.join(tmp, "gh.json"), JSON.stringify({ repos: { "alice/hack": { owner: "alice", collabs: [], labels: [], issues: [], comments: [] } }, invites: [], seq: 1000, t: 0 }));
 
-async function connect(u, f) {
+async function connect(u, f, extra) {
   const c = new Client({ name: u, version: "0" });
-  await c.connect(new StdioClientTransport({ command: "node", args: [path.join(root, "dist/mcp.js")], env: envFor(u, f) }));
+  await c.connect(new StdioClientTransport({ command: "node", args: [path.join(root, "dist/mcp.js")], env: envFor(u, f, extra) }));
   return async (name, args = {}) => {
     const r = await c.callTool({ name, arguments: args });
     const text = r.content[0].text;
@@ -164,6 +164,15 @@ await c2("room_join", { code: room.code }); await c3("room_join", { code: room.c
 const x2 = await c2("task_next", { wait_seconds: 0 }), x3 = await c3("task_next", { wait_seconds: 0 });
 assert.ok(x2.task && x3.task); assert.notEqual(x2.task.id, x3.task.id);
 assert.equal((await c2("task_next", { wait_seconds: 0 })).task.id, x2.task.id); assert.equal((await c3("task_next", { wait_seconds: 0 })).task.id, x3.task.id);
+// If one of those folders crashes and the person comes back in a new folder, the new folder picks the task up.
+const c4 = await connect("carol", "proj4", { AGENTIC_ROOM_STALE_MS: "-1e15" });
+await c4("room_join", { code: room.code });
+const x4 = await c4("task_next", { wait_seconds: 0 });
+assert.ok(x4.task);
+const gs4 = JSON.parse(fs.readFileSync(path.join(tmp, "gh.json"), "utf8"));
+assert.ok(gs4.repos["alice/agentic-room-hq"].comments.some((c) => c.issue === x4.task.id && c.body.includes("picked this task up again")));
+await c4("room_leave");
+log(`a new folder of the same person took back #${x4.task.id} from a quiet folder`);
 await c2("room_leave"); await c3("room_leave");
 log(`two folders on one account got different tasks (#${x2.task.id}, #${x3.task.id})`);
 

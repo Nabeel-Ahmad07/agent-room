@@ -1,6 +1,6 @@
 {
   "name": "agentic-room",
-  "version": "0.2.2",
+  "version": "0.2.3",
   "description": "Let several people's Claude Code sessions join one room: one lead plans and hands out tasks, workers build them in parallel and push to one GitHub repo.",
   "type": "module",
   "engines": {

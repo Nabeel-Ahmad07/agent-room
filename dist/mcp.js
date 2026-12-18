@@ -22337,6 +22337,22 @@ async function releaseTask(s, n, { to = null, reason = "", who = null } = {}) {
   );
   return { task: n, title: t.title, was: who, now: to || "free" };
 }
+var STALE_MS = Number(process.env.AGENTIC_ROOM_STALE_MS ?? 45 * 60 * 1e3);
+async function folderGone(s, task, sid) {
+  if (!sid) return false;
+  const comments = await allComments(s, s.room);
+  if (comments.some((c) => {
+    const x = meta(c.body);
+    return x?.kind === "left" && x.sid === sid;
+  })) return true;
+  let last = 0;
+  for (const c of [...comments, ...await allComments(s, task.number)]) if (meta(c.body)?.sid === sid) last = Math.max(last, Date.parse(c.created_at));
+  const project = (await roomInfo(s)).meta.project;
+  const br = project && await apiOrNull("GET", `repos/${project}/branches/${encodeURIComponent(shapeTask(task).branch)}`);
+  const pushed = Date.parse(br?.commit?.commit?.committer?.date || "");
+  if (pushed) last = Math.max(last, pushed);
+  return Date.now() - last > STALE_MS;
+}
 async function tryClaim(s) {
   const issues = await listTaskIssues(s);
   const closed = new Set(issues.filter((i) => i.state === "closed").map((i) => i.number));
@@ -22351,7 +22367,11 @@ async function tryClaim(s) {
   ];
   for (const i of ordered) {
     let claim = currentClaim(await allComments(s, i.number));
-    if (claim && !isMyClaim(s, claim)) continue;
+    if (claim && !isMyClaim(s, claim)) {
+      if (claim.user.login.toLowerCase() !== s.me.toLowerCase() || !await folderGone(s, i, meta(claim.body)?.sid)) continue;
+      await comment(s, i.number, { kind: "released", task: i.number, user: s.me }, `${s.me} picked this task up again from another folder (the old one left or went quiet).`);
+      claim = null;
+    }
     if (!claim) {
       await comment(s, i.number, { kind: "claim", task: i.number, user: s.me }, `${s.me} is taking this task.`);
       if (!isMyClaim(s, currentClaim(await allComments(s, i.number)))) continue;
@@ -22495,7 +22515,7 @@ var icon_64_default = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAEAAAABACAY
 var server = new McpServer({
   name: "agentic-room",
   title: "Agentic Room",
-  version: "0.2.2",
+  version: "0.2.3",
   icons: [{ src: icon_64_default, mimeType: "image/png", sizes: ["64x64"] }]
 });
 var tool = (name, description, shape, fn) => server.tool(name, description, shape, async (args) => {

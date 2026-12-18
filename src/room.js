@@ -633,6 +633,22 @@ async function releaseTask(s, n, { to = null, reason = "", who = null } = {}) {
   return { task: n, title: t.title, was: who, now: to || "free" };
 }
 
+// How long a folder can go without any room activity or pushes before its owner's other folder may take its task.
+const STALE_MS = Number(process.env.AGENTIC_ROOM_STALE_MS ?? 45 * 60 * 1000);
+/** True if that folder (session id) left the room, or has done nothing for STALE_MS: no comments and no pushes to the task branch. */
+async function folderGone(s, task, sid) {
+  if (!sid) return false;
+  const comments = await allComments(s, s.room);
+  if (comments.some((c) => { const x = meta(c.body); return x?.kind === "left" && x.sid === sid; })) return true;
+  let last = 0;
+  for (const c of [...comments, ...(await allComments(s, task.number))]) if (meta(c.body)?.sid === sid) last = Math.max(last, Date.parse(c.created_at));
+  const project = (await roomInfo(s)).meta.project;
+  const br = project && (await apiOrNull("GET", `repos/${project}/branches/${encodeURIComponent(shapeTask(task).branch)}`));
+  const pushed = Date.parse(br?.commit?.commit?.committer?.date || "");
+  if (pushed) last = Math.max(last, pushed);
+  return Date.now() - last > STALE_MS;
+}
+
 /** Claim the next task for me. Returns null if nothing is ready. */
 async function tryClaim(s) {
   const issues = await listTaskIssues(s);
@@ -650,7 +666,12 @@ async function tryClaim(s) {
   for (const i of ordered) {
     // A task belongs to the folder that claimed it, not just the login: one person may run several worker folders.
     let claim = currentClaim(await allComments(s, i.number));
-    if (claim && !isMyClaim(s, claim)) continue;
+    if (claim && !isMyClaim(s, claim)) {
+      // The same person rejoined from another folder: take their task back if the old folder is gone or idle.
+      if (claim.user.login.toLowerCase() !== s.me.toLowerCase() || !(await folderGone(s, i, meta(claim.body)?.sid))) continue;
+      await comment(s, i.number, { kind: "released", task: i.number, user: s.me }, `${s.me} picked this task up again from another folder (the old one left or went quiet).`);
+      claim = null;
+    }
     if (!claim) {
       // Race-safe claim: everyone posts a claim comment, the earliest one wins.
       await comment(s, i.number, { kind: "claim", task: i.number, user: s.me }, `${s.me} is taking this task.`);

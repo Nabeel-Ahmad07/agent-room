@@ -244,6 +244,7 @@ function roomGone(s) {
   e.code = "ROOM_ENDED";
   throw e;
 }
+var STALE_MS = Number(process.env.AGENTIC_ROOM_STALE_MS ?? 45 * 60 * 1e3);
 async function inbox({ peek = false } = {}) {
   const s = need();
   const { meta: rm } = await roomInfo(s);

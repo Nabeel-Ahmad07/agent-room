@@ -5,7 +5,7 @@ import * as R from "./room.js";
 import icon from "../assets/icon-64.png"; // bundled as a data: URL by esbuild
 
 const server = new McpServer({
-  name: "agentic-room", title: "Agentic Room", version: "0.2.2",
+  name: "agentic-room", title: "Agentic Room", version: "0.2.3",
   icons: [{ src: icon, mimeType: "image/png", sizes: ["64x64"] }],
 });
 
