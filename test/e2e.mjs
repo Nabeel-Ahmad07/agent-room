@@ -157,6 +157,16 @@ assert.equal(st6.assignee, "bob"); assert.equal(st6.status, "open");
 assert.ok((await bob("inbox")).events.some((e) => e.kind === "reassigned" && e.task === t6.id));
 log(`lead handed #${t6.id} to bob; bob was told (he gets it after finishing his current task)`);
 
+// Two worker folders on one account never get the same task.
+await alice("task_create", { title: "Same-account A", description: "a" }); await alice("task_create", { title: "Same-account B", description: "b" });
+const [c2, c3] = [await connect("carol", "proj2"), await connect("carol", "proj3")];
+await c2("room_join", { code: room.code }); await c3("room_join", { code: room.code });
+const x2 = await c2("task_next", { wait_seconds: 0 }), x3 = await c3("task_next", { wait_seconds: 0 });
+assert.ok(x2.task && x3.task); assert.notEqual(x2.task.id, x3.task.id);
+assert.equal((await c2("task_next", { wait_seconds: 0 })).task.id, x2.task.id); assert.equal((await c3("task_next", { wait_seconds: 0 })).task.id, x3.task.id);
+await c2("room_leave"); await c3("room_leave");
+log(`two folders on one account got different tasks (#${x2.task.id}, #${x3.task.id})`);
+
 await bob("claim_lead");
 assert.equal((await alice("room_status")).lead, "bob"); log("lead can be handed over");
 

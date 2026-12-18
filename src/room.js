@@ -648,12 +648,15 @@ async function tryClaim(s) {
     ...open.filter((i) => !i.assignees?.length && statusOf(i) === "open" && depsOk(i)),
   ];
   for (const i of ordered) {
-    if (!mine(i)) {
+    // A task belongs to the folder that claimed it, not just the login: one person may run several worker folders.
+    let claim = currentClaim(await allComments(s, i.number));
+    if (claim && !isMyClaim(s, claim)) continue;
+    if (!claim) {
       // Race-safe claim: everyone posts a claim comment, the earliest one wins.
       await comment(s, i.number, { kind: "claim", task: i.number, user: s.me }, `${s.me} is taking this task.`);
       if (!isMyClaim(s, currentClaim(await allComments(s, i.number)))) continue;
-      await api("POST", `repos/${s.hq}/issues/${i.number}/assignees`, { assignees: [s.me] });
     }
+    if (!mine(i)) await api("POST", `repos/${s.hq}/issues/${i.number}/assignees`, { assignees: [s.me] });
     if (statusOf(i) !== "changes") await setStatus(s, i.number, "in-progress", i);
     const feedback = (await allComments(s, i.number)).map((c) => ({ c, m: meta(c.body) }))
       .filter((x) => x.m?.kind === "changes" || x.m?.kind === "answer").map((x) => x.c.body.replace(TAG, "").trim());

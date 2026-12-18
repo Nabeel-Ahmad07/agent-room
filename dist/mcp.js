@@ -22350,11 +22350,13 @@ async function tryClaim(s) {
     ...open.filter((i) => !i.assignees?.length && statusOf(i) === "open" && depsOk(i))
   ];
   for (const i of ordered) {
-    if (!mine(i)) {
+    let claim = currentClaim(await allComments(s, i.number));
+    if (claim && !isMyClaim(s, claim)) continue;
+    if (!claim) {
       await comment(s, i.number, { kind: "claim", task: i.number, user: s.me }, `${s.me} is taking this task.`);
       if (!isMyClaim(s, currentClaim(await allComments(s, i.number)))) continue;
-      await api("POST", `repos/${s.hq}/issues/${i.number}/assignees`, { assignees: [s.me] });
     }
+    if (!mine(i)) await api("POST", `repos/${s.hq}/issues/${i.number}/assignees`, { assignees: [s.me] });
     if (statusOf(i) !== "changes") await setStatus(s, i.number, "in-progress", i);
     const feedback = (await allComments(s, i.number)).map((c) => ({ c, m: meta(c.body) })).filter((x) => x.m?.kind === "changes" || x.m?.kind === "answer").map((x) => x.c.body.replace(TAG, "").trim());
     return { ...shapeTask(i), status: statusOf(i), description: i.body.replace(TAG, "").trim(), feedback };
@@ -22493,7 +22495,7 @@ var icon_64_default = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAEAAAABACAY
 var server = new McpServer({
   name: "agentic-room",
   title: "Agentic Room",
-  version: "0.2.1",
+  version: "0.2.2",
   icons: [{ src: icon_64_default, mimeType: "image/png", sizes: ["64x64"] }]
 });
 var tool = (name, description, shape, fn) => server.tool(name, description, shape, async (args) => {
