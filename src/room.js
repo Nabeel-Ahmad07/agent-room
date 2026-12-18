@@ -98,16 +98,17 @@ const codeOf = (s) => (s.hq.endsWith(`/${HQ_NAME}`) ? `${s.hq.split("/")[0]}#${s
 // ---------- room ----------
 export async function roomCreate({ project, name, invite: users = [] } = {}) {
   const me = await whoami();
+  const sid = crypto.randomUUID().slice(0, 8);
   const projectRepo = project ? parseRepo(project) : null; // usually set later by the lead (project_set)
   const hq = await ensureHq(me);
   const issue = await api("POST", `repos/${hq}/issues`, {
     title: `Room: ${name || projectRepo || "new project"}`,
-    body: tag({ kind: "room", project: projectRepo, lead: me, created_by: me },
+    body: tag({ kind: "room", project: projectRepo, lead: me, lead_sid: sid, created_by: me },
       `Agentic Room${projectRepo ? ` for **${projectRepo}**` : ""}. Managed by agentic-room; tasks are issues labelled with this room.`),
     labels: ["room"],
   });
   await ensureLabel(hq, `room-${issue.number}`, "bfdadc");
-  const s = { hq, room: issue.number, me, project: projectRepo, sid: crypto.randomUUID().slice(0, 8), lastSeen: new Date().toISOString() };
+  const s = { hq, room: issue.number, me, project: projectRepo, sid, lastSeen: new Date().toISOString() };
   saveSession(s);
   const jc = await comment(s, s.room, { kind: "joined", user: me }, `${me} created the room and is the lead.`);
   saveSession({ ...s, lastSeen: jc.created_at, seenAtLast: [jc.id] }); // use GitHub's clock, not the local one
@@ -205,6 +206,7 @@ export async function roomEnd({ reason = "" } = {}) {
   const s = need();
   if (!isHqOwner(s)) throw new Error(`Only the room creator (${s.hq.split("/")[0]}) can end the room, because only they can remove people from ${s.hq}. To stop working in it yourself, use room_leave.`);
   const { issue, meta: m } = await roomInfo(s);
+  if (!actsForOwner(s, m)) throw new Error(`Only the lead's folder can end the room. Say "end the room" in the folder where you created it. To stop working here, use room_leave.`);
   const comments = await allComments(s, s.room);
   const people = new Set();
   for (const c of comments) { const x = meta(c.body); if (x?.kind === "joined" && x.user) people.add(x.user); }
@@ -252,6 +254,7 @@ async function isCollaborator(repo, user) {
 }
 export async function removeLeavers(s) {
   if (!s || !isHqOwner(s)) return [];
+  if (!actsForOwner(s, (await roomInfo(s)).meta)) return [];
   const comments = await allComments(s, s.room);
   const active = new Set(activeMembers(comments).map((u) => u.toLowerCase()));
   const leavers = [...new Set(comments.map((c) => meta(c.body)).filter((x) => x?.kind === "left").map((x) => x.user))]
@@ -272,6 +275,10 @@ export async function removeLeavers(s) {
 }
 
 const isHqOwner = (s) => s.hq.split("/")[0].toLowerCase() === s.me.toLowerCase();
+// The lead is a session (folder), not just a GitHub login: one person can run several folders in a room.
+const isLead = (s, m) => !!m && String(m.lead || "").toLowerCase() === s.me.toLowerCase() && (!m.lead_sid || m.lead_sid === s.sid);
+// Owner-only chores (letting people in, removing leavers, ending) run in the lead's folder when the owner leads.
+const actsForOwner = (s, m) => isHqOwner(s) && (String(m?.lead || "").toLowerCase() !== s.me.toLowerCase() || isLead(s, m));
 
 export async function roomInvite({ uses = 5, hours = 48 } = {}) {
   const s = need();
@@ -317,7 +324,7 @@ export async function roomInvite({ uses = 5, hours = 48 } = {}) {
 
 /** Room creator only: invite everyone who asked to join through a valid invite link. */
 export async function admitPending(s, m) {
-  if (!isHqOwner(s) || !(m.invites || []).length) return [];
+  if (!actsForOwner(s, m) || !(m.invites || []).length) return [];
   const admitted = [];
   for (const gid of m.invites) {
     const info = await readInvite(gid);
@@ -477,7 +484,7 @@ export async function roomLeave() {
       if (!i.assignees?.some((a) => a.login === s.me)) continue;
       const claim = currentClaim(await allComments(s, i.number));
       // Mine if this folder claimed it, or it was pre-assigned to me (and I'm not the lead, whose own tasks stay put).
-      if (claim ? !isMyClaim(s, claim) : rm.lead === s.me) continue;
+      if (claim ? !isMyClaim(s, claim) : isLead(s, rm)) continue;
       try { released.push(await releaseTask(s, i.number, { reason: `${s.me} left the room`, who: s.me })); }
       catch (e) { problems.push(`#${i.number}: ${e.message}`); }
     }
@@ -494,7 +501,7 @@ export async function taskRelease({ task, to, reason = "" }) {
   const t = await api("GET", `repos/${s.hq}/issues/${task}`);
   const holder = t.assignees?.[0]?.login;
   const { meta: m } = await roomInfo(s);
-  if (m.lead !== s.me && holder !== s.me) throw new Error(`Only the lead (${m.lead}) or the person on this task (${holder || "nobody"}) can release it.`);
+  if (!isLead(s, m) && holder !== s.me) throw new Error(`Only the lead (${m.lead}) or the person on this task (${holder || "nobody"}) can release it.`);
   if (t.state === "closed") throw new Error(`Task #${task} is already done.`);
   return { ok: true, ...(await releaseTask(s, task, { to: to ? to.replace(/^@/, "") : null, reason, who: holder })) };
 }
@@ -522,7 +529,7 @@ export async function claimLead() {
   const s = need();
   const { issue, meta: m } = await roomInfo(s);
   const prev = m.lead;
-  m.lead = s.me;
+  m.lead = s.me; m.lead_sid = s.sid;
   await api("PATCH", `repos/${s.hq}/issues/${s.room}`, { body: setMeta(issue.body, m) });
   await comment(s, s.room, { kind: "lead", user: s.me }, `${s.me} is now the lead${prev && prev !== s.me ? ` (was ${prev})` : ""}.`);
   return { lead: s.me, previous: prev };
@@ -531,7 +538,7 @@ export async function claimLead() {
 export async function savePlan({ plan }) {
   const s = need();
   const { issue, meta: m } = await roomInfo(s);
-  if (m.lead !== s.me) throw new Error("Only the lead can save the plan.");
+  if (!isLead(s, m)) throw new Error("Only the lead can save the plan.");
   await api("PATCH", `repos/${s.hq}/issues/${s.room}`, { body: setMeta(`## Plan\n\n${plan}`, m) });
   await comment(s, s.room, { kind: "plan" }, `${s.me} updated the plan.`);
   return { saved: true };
@@ -564,7 +571,7 @@ async function setStatus(s, n, status, issue) {
 }
 async function requireLead(s) {
   const { meta: m } = await roomInfo(s);
-  if (m.lead !== s.me) throw new Error(`Only the lead (${m.lead}) can do this.`);
+  if (!isLead(s, m)) throw new Error(`Only the lead (${m.lead}) can do this.`);
   return m;
 }
 
@@ -596,7 +603,7 @@ export async function roomStatus() {
   const members = activeMembers(await allComments(s, s.room));
   const tasks = (await listTaskIssues(s)).map(shapeTask).sort((a, b) => a.id - b.id);
   return {
-    code: codeOf(s), project: m.project, lead: m.lead, you: s.me, you_are_lead: m.lead === s.me, members,
+    code: codeOf(s), project: m.project, lead: m.lead, you: s.me, you_are_lead: isLead(s, m), members,
     plan: issue.body.replace(TAG, "").trim(), tasks,
     invite_links: (m.invites || []).map((id) => `https://gist.github.com/${id}`),
     hq_url: `https://github.com/${s.hq}/issues?q=label%3Aroom-${s.room}`,
@@ -752,7 +759,7 @@ export async function inbox({ peek = false } = {}) {
     comments = comments.concat(b);
     if (b.length < 100) break;
   }
-  const lead = rm.lead === s.me;
+  const lead = isLead(s, rm);
   const events = [];
   let latest = since, atLatest = [...seenAtLast];
   for (const c of comments) {

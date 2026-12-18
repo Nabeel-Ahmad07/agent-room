@@ -21723,18 +21723,19 @@ function parseCode(code) {
 var codeOf = (s) => s.hq.endsWith(`/${HQ_NAME}`) ? `${s.hq.split("/")[0]}#${s.room}` : `${s.hq}#${s.room}`;
 async function roomCreate({ project, name, invite: users = [] } = {}) {
   const me = await whoami();
+  const sid = crypto.randomUUID().slice(0, 8);
   const projectRepo = project ? parseRepo(project) : null;
   const hq = await ensureHq(me);
   const issue2 = await api("POST", `repos/${hq}/issues`, {
     title: `Room: ${name || projectRepo || "new project"}`,
     body: tag(
-      { kind: "room", project: projectRepo, lead: me, created_by: me },
+      { kind: "room", project: projectRepo, lead: me, lead_sid: sid, created_by: me },
       `Agentic Room${projectRepo ? ` for **${projectRepo}**` : ""}. Managed by agentic-room; tasks are issues labelled with this room.`
     ),
     labels: ["room"]
   });
   await ensureLabel(hq, `room-${issue2.number}`, "bfdadc");
-  const s = { hq, room: issue2.number, me, project: projectRepo, sid: crypto.randomUUID().slice(0, 8), lastSeen: (/* @__PURE__ */ new Date()).toISOString() };
+  const s = { hq, room: issue2.number, me, project: projectRepo, sid, lastSeen: (/* @__PURE__ */ new Date()).toISOString() };
   saveSession(s);
   const jc = await comment(s, s.room, { kind: "joined", user: me }, `${me} created the room and is the lead.`);
   saveSession({ ...s, lastSeen: jc.created_at, seenAtLast: [jc.id] });
@@ -21825,6 +21826,7 @@ async function roomEnd({ reason = "" } = {}) {
   const s = need();
   if (!isHqOwner(s)) throw new Error(`Only the room creator (${s.hq.split("/")[0]}) can end the room, because only they can remove people from ${s.hq}. To stop working in it yourself, use room_leave.`);
   const { issue: issue2, meta: m } = await roomInfo(s);
+  if (!actsForOwner(s, m)) throw new Error(`Only the lead's folder can end the room. Say "end the room" in the folder where you created it. To stop working here, use room_leave.`);
   const comments = await allComments(s, s.room);
   const people = /* @__PURE__ */ new Set();
   for (const c of comments) {
@@ -21909,6 +21911,7 @@ async function isCollaborator(repo, user) {
 }
 async function removeLeavers(s) {
   if (!s || !isHqOwner(s)) return [];
+  if (!actsForOwner(s, (await roomInfo(s)).meta)) return [];
   const comments = await allComments(s, s.room);
   const active = new Set(activeMembers(comments).map((u) => u.toLowerCase()));
   const leavers = [...new Set(comments.map((c) => meta(c.body)).filter((x) => x?.kind === "left").map((x) => x.user))].filter((u) => u && !active.has(u.toLowerCase()) && u.toLowerCase() !== s.me.toLowerCase());
@@ -21928,6 +21931,8 @@ async function removeLeavers(s) {
   return removed;
 }
 var isHqOwner = (s) => s.hq.split("/")[0].toLowerCase() === s.me.toLowerCase();
+var isLead = (s, m) => !!m && String(m.lead || "").toLowerCase() === s.me.toLowerCase() && (!m.lead_sid || m.lead_sid === s.sid);
+var actsForOwner = (s, m) => isHqOwner(s) && (String(m?.lead || "").toLowerCase() !== s.me.toLowerCase() || isLead(s, m));
 async function roomInvite({ uses = 5, hours = 48 } = {}) {
   const s = need();
   if (!isHqOwner(s)) throw new Error(`Only the room creator (${s.hq.split("/")[0]}) can make invite links, because only they can add people to ${s.hq}.`);
@@ -21982,7 +21987,7 @@ async function roomInvite({ uses = 5, hours = 48 } = {}) {
   };
 }
 async function admitPending(s, m) {
-  if (!isHqOwner(s) || !(m.invites || []).length) return [];
+  if (!actsForOwner(s, m) || !(m.invites || []).length) return [];
   const admitted = [];
   for (const gid of m.invites) {
     const info = await readInvite(gid);
@@ -22158,7 +22163,7 @@ async function roomLeave() {
       if (i.state !== "open" || statusOf(i) === "review") continue;
       if (!i.assignees?.some((a) => a.login === s.me)) continue;
       const claim = currentClaim(await allComments(s, i.number));
-      if (claim ? !isMyClaim(s, claim) : rm.lead === s.me) continue;
+      if (claim ? !isMyClaim(s, claim) : isLead(s, rm)) continue;
       try {
         released.push(await releaseTask(s, i.number, { reason: `${s.me} left the room`, who: s.me }));
       } catch (e) {
@@ -22182,7 +22187,7 @@ async function taskRelease({ task, to, reason = "" }) {
   const t = await api("GET", `repos/${s.hq}/issues/${task}`);
   const holder = t.assignees?.[0]?.login;
   const { meta: m } = await roomInfo(s);
-  if (m.lead !== s.me && holder !== s.me) throw new Error(`Only the lead (${m.lead}) or the person on this task (${holder || "nobody"}) can release it.`);
+  if (!isLead(s, m) && holder !== s.me) throw new Error(`Only the lead (${m.lead}) or the person on this task (${holder || "nobody"}) can release it.`);
   if (t.state === "closed") throw new Error(`Task #${task} is already done.`);
   return { ok: true, ...await releaseTask(s, task, { to: to ? to.replace(/^@/, "") : null, reason, who: holder }) };
 }
@@ -22210,6 +22215,7 @@ async function claimLead() {
   const { issue: issue2, meta: m } = await roomInfo(s);
   const prev = m.lead;
   m.lead = s.me;
+  m.lead_sid = s.sid;
   await api("PATCH", `repos/${s.hq}/issues/${s.room}`, { body: setMeta(issue2.body, m) });
   await comment(s, s.room, { kind: "lead", user: s.me }, `${s.me} is now the lead${prev && prev !== s.me ? ` (was ${prev})` : ""}.`);
   return { lead: s.me, previous: prev };
@@ -22217,7 +22223,7 @@ async function claimLead() {
 async function savePlan({ plan }) {
   const s = need();
   const { issue: issue2, meta: m } = await roomInfo(s);
-  if (m.lead !== s.me) throw new Error("Only the lead can save the plan.");
+  if (!isLead(s, m)) throw new Error("Only the lead can save the plan.");
   await api("PATCH", `repos/${s.hq}/issues/${s.room}`, { body: setMeta(`## Plan
 
 ${plan}`, m) });
@@ -22254,7 +22260,7 @@ async function setStatus(s, n, status, issue2) {
 }
 async function requireLead(s) {
   const { meta: m } = await roomInfo(s);
-  if (m.lead !== s.me) throw new Error(`Only the lead (${m.lead}) can do this.`);
+  if (!isLead(s, m)) throw new Error(`Only the lead (${m.lead}) can do this.`);
   return m;
 }
 async function taskCreate({ title, description, files = [], acceptance = "", depends_on = [], assignee }) {
@@ -22298,7 +22304,7 @@ async function roomStatus() {
     project: m.project,
     lead: m.lead,
     you: s.me,
-    you_are_lead: m.lead === s.me,
+    you_are_lead: isLead(s, m),
     members,
     plan: issue2.body.replace(TAG, "").trim(),
     tasks,
@@ -22452,7 +22458,7 @@ async function inbox({ peek = false } = {}) {
     comments = comments.concat(b);
     if (b.length < 100) break;
   }
-  const lead = rm.lead === s.me;
+  const lead = isLead(s, rm);
   const events = [];
   let latest = since, atLatest = [...seenAtLast];
   for (const c of comments) {
@@ -22487,7 +22493,7 @@ var icon_64_default = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAEAAAABACAY
 var server = new McpServer({
   name: "agentic-room",
   title: "Agentic Room",
-  version: "0.2.0",
+  version: "0.2.1",
   icons: [{ src: icon_64_default, mimeType: "image/png", sizes: ["64x64"] }]
 });
 var tool = (name, description, shape, fn) => server.tool(name, description, shape, async (args) => {

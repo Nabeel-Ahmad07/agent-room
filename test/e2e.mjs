@@ -12,15 +12,15 @@ const root = path.resolve(import.meta.dirname, "..");
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "agentic-room-"));
 const gh = path.join(root, "test/fake-gh.mjs");
 fs.chmodSync(gh, 0o755);
-const envFor = (u) => ({ ...process.env, AGENTIC_ROOM_GH: gh, FAKE_GH_STATE: path.join(tmp, "gh.json"), FAKE_GH_USER: u,
-  AGENTIC_ROOM_HOME: path.join(tmp, u), CLAUDE_PROJECT_DIR: path.join(tmp, u, "proj"), AGENTIC_ROOM_HOOK_INTERVAL_MS: "0" });
+const envFor = (u, f = "proj") => ({ ...process.env, AGENTIC_ROOM_GH: gh, FAKE_GH_STATE: path.join(tmp, "gh.json"), FAKE_GH_USER: u,
+  AGENTIC_ROOM_HOME: path.join(tmp, u), CLAUDE_PROJECT_DIR: path.join(tmp, u, f), AGENTIC_ROOM_HOOK_INTERVAL_MS: "0" });
 
 // Seed the project repo, owned by alice.
 fs.writeFileSync(path.join(tmp, "gh.json"), JSON.stringify({ repos: { "alice/hack": { owner: "alice", collabs: [], labels: [], issues: [], comments: [] } }, invites: [], seq: 1000, t: 0 }));
 
-async function connect(u) {
+async function connect(u, f) {
   const c = new Client({ name: u, version: "0" });
-  await c.connect(new StdioClientTransport({ command: "node", args: [path.join(root, "dist/mcp.js")], env: envFor(u) }));
+  await c.connect(new StdioClientTransport({ command: "node", args: [path.join(root, "dist/mcp.js")], env: envFor(u, f) }));
   return async (name, args = {}) => {
     const r = await c.callTool({ name, arguments: args });
     const text = r.content[0].text;
@@ -28,7 +28,7 @@ async function connect(u) {
     return JSON.parse(text);
   };
 }
-const [alice, bob, carol] = await Promise.all(["alice", "bob", "carol"].map(connect));
+const [alice, bob, carol] = await Promise.all(["alice", "bob", "carol"].map((u) => connect(u)));
 await alice("room_status").catch((e) => assert.match(e.message, /isn't in a room/));
 const log = (...a) => console.log("✓", ...a);
 
@@ -40,6 +40,13 @@ const jb = await bob("room_join", { code: room.code });
 const jc = await carol("room_join", { code: room.code });
 assert.equal(jb.lead, "alice"); assert.deepEqual(jc.accepted_invites, ["alice/agentic-room-hq"]); assert.equal(jb.project, null);
 log("bob & carol joined before any project repo exists");
+// The creator's second folder (same GitHub account) is a worker, not a second lead.
+const alice2 = await connect("alice", "proj2");
+await alice2("room_join", { code: room.code });
+assert.equal((await alice2("room_status")).you_are_lead, false); assert.equal((await alice("room_status")).you_are_lead, true);
+await assert.rejects(alice2("room_end"), /lead's folder/); await assert.rejects(alice2("plan_save", { plan: "x" }), /Only the lead/);
+await alice2("room_leave");
+log("a second folder on the creator's account is a worker, not a lead");
 const early = await bob("task_next", { wait_seconds: 0 });
 assert.equal(early.task, null); assert.match(early.message, /hasn't been given the task/); log("worker waits: no project yet");
 

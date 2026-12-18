@@ -166,6 +166,7 @@ async function isCollaborator(repo, user) {
 }
 async function removeLeavers(s) {
   if (!s || !isHqOwner(s)) return [];
+  if (!actsForOwner(s, (await roomInfo(s)).meta)) return [];
   const comments = await allComments(s, s.room);
   const active = new Set(activeMembers(comments).map((u) => u.toLowerCase()));
   const leavers = [...new Set(comments.map((c) => meta(c.body)).filter((x) => x?.kind === "left").map((x) => x.user))].filter((u) => u && !active.has(u.toLowerCase()) && u.toLowerCase() !== s.me.toLowerCase());
@@ -185,8 +186,10 @@ async function removeLeavers(s) {
   return removed;
 }
 var isHqOwner = (s) => s.hq.split("/")[0].toLowerCase() === s.me.toLowerCase();
+var isLead = (s, m) => !!m && String(m.lead || "").toLowerCase() === s.me.toLowerCase() && (!m.lead_sid || m.lead_sid === s.sid);
+var actsForOwner = (s, m) => isHqOwner(s) && (String(m?.lead || "").toLowerCase() !== s.me.toLowerCase() || isLead(s, m));
 async function admitPending(s, m) {
-  if (!isHqOwner(s) || !(m.invites || []).length) return [];
+  if (!actsForOwner(s, m) || !(m.invites || []).length) return [];
   const admitted = [];
   for (const gid of m.invites) {
     const info = await readInvite(gid);
@@ -252,7 +255,7 @@ async function inbox({ peek = false } = {}) {
     comments = comments.concat(b);
     if (b.length < 100) break;
   }
-  const lead = rm.lead === s.me;
+  const lead = isLead(s, rm);
   const events = [];
   let latest = since, atLatest = [...seenAtLast];
   for (const c of comments) {
